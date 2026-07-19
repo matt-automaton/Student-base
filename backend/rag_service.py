@@ -5,7 +5,6 @@ import urllib.error
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from models import Student, StudentEmbedding
-from pgvector.sqlalchemy import Vector
 
 OLLAMA_URL = "http://localhost:11434"
 DEFAULT_EMBEDDING_MODEL = "nomic-embed-text"
@@ -114,7 +113,7 @@ def generate_embedding(text_to_embed: str) -> list:
         with urllib.request.urlopen(req, timeout=10) as response:
             result = json.loads(response.read().decode('utf-8'))
             return result.get("embedding")
-    except urllib.error.HTTPError as e:
+    except urllib.error.HTTPError:
         # Fallback to /api/embed if 404 or other HTTP error
         try:
             req_data = json.dumps({
@@ -194,7 +193,7 @@ def create_student_summary(db: Session, student: Student) -> str:
             f"y realizar seguimiento psicológico/social dado su perfil de asistencia del {student.attendance}%."
         )
     else:
-        summary += f"\nObservación del Sistema: El estudiante se mantiene estable con bajo riesgo de deserción escolar."
+        summary += "\nObservación del Sistema: El estudiante se mantiene estable con bajo riesgo de deserción escolar."
 
     return summary
 

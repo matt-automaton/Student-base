@@ -41,6 +41,10 @@ yarn-debug.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Data files (globally ignored)
+*.csv
+*.xlsx
+
 # --- Ignore all loose files in the root directory ---
 /*
 # Do not ignore subdirectories (so backend/ and student-base-web/ are tracked)
