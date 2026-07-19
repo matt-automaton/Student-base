@@ -3,7 +3,7 @@ import pandas as pd
 from sqlalchemy import create_engine
 from sklearn.model_selection import train_test_split
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import classification_report, confusion_matrix
+from sklearn.metrics import classification_report
 import joblib
 
 # 1. CONEXIÓN (Mantenemos tu configuración de Outer Heaven)
@@ -17,19 +17,25 @@ def calculate_balanced_target(row):
     score = 0
     
     # Factor Asistencia (35% de influencia)
-    if row['attendance'] < 65: score += 35
-    elif row['attendance'] < 75: score += 15
+    if row['attendance'] < 65:
+        score += 35
+    elif row['attendance'] < 75:
+        score += 15
     
     # Factor Académico (35% de influencia - repartido en 3 materias)
     avg_grade = (row['math_score'] + row['prog_score'] + row['db_score']) / 3
-    if avg_grade < 40: score += 35
-    elif avg_grade < 50: score += 15
+    if avg_grade < 40:
+        score += 35
+    elif avg_grade < 50:
+        score += 15
     
     # Factor Base / Esfuerzo (20% de influencia)
-    if row['entry_score'] < 450: score += 20
+    if row['entry_score'] < 450:
+        score += 20
     
     # Factor Social (10% de influencia)
-    if row['socio_numeric'] <= 2: score += 10 # Niveles D y E
+    if row['socio_numeric'] <= 2:
+        score += 10 # Niveles D y E
     
     # Si la puntuación supera los 40 puntos, lo marcamos como At Risk (1)
     return 1 if score >= 40 else 0
