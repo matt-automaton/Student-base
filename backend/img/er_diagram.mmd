@@ -1,0 +1,46 @@
+erDiagram
+    students {
+        VARCHAR student_id PK
+        VARCHAR first_name
+        VARCHAR last_name
+        VARCHAR email
+        DATE enrollment_date
+        CHAR socioeconomic_level
+        INTEGER entry_score
+        VARCHAR current_status
+        NUMERIC predicted_risk_score
+        NUMERIC math_score
+        NUMERIC prog_score
+        NUMERIC db_score
+        NUMERIC eng_score
+        NUMERIC attendance
+    }
+    academic_history {
+        INTEGER id PK
+        VARCHAR student_id FK
+        VARCHAR subject_name
+        VARCHAR semester_period
+        FLOAT final_grade
+        FLOAT attendance_percentage
+        VARCHAR status
+        INTEGER credits
+        INTEGER semester_number
+    }
+    daily_activity_logs {
+        INTEGER id PK
+        VARCHAR student_id FK
+        DATE log_date
+        INTEGER lms_logins
+        INTEGER library_entrances
+        INTEGER campus_wifi_minutes
+        INTEGER late_submissions
+    }
+    student_embeddings {
+        VARCHAR student_id PK
+        TEXT summary_text
+        VECTOR embedding
+    }
+
+    students ||--o{ academic_history : "has"
+    students ||--o{ daily_activity_logs : "has"
+    students ||--|| student_embeddings : "has"

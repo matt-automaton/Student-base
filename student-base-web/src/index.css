@@ -1,0 +1,25 @@
+:root {
+  font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+  
+  /* Paleta Corporativa */
+  --bg-color: #f0f2f5;       /* Gris muy suave de fondo */
+  --card-bg: #ffffff;        /* Blanco puro para tarjetas */
+  --text-primary: #1a1a1a;   /* Casi negro */
+  --text-secondary: #65676b; /* Gris texto */
+  --primary-blue: #007bff;   /* Azul estándar */
+  --border-color: #ddd;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-color);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3 {
+  margin: 0;
+  font-weight: 600;
+}

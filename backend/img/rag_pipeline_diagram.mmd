@@ -1,0 +1,29 @@
+flowchart TD
+    subgraph FLOW1["🔵 Flujo 1 — Sync / Indexing  (POST /rag/sync)"]
+        direction TB
+        DB1[("PostgreSQL\nstudents table")]
+        SUM["Generar resumen textual\npor estudiante\n(perfil + notas + historial + logs)"]
+        EMB["Enviar a Ollama\n(nomic-embed-text)\n→ vector 768 dims"]
+        VEC[("student_embeddings\n(pgvector)")]
+
+        DB1 --> SUM --> EMB --> VEC
+    end
+
+    subgraph FLOW2["🟢 Flujo 2 — Query / Inference  (POST /rag/query)"]
+        direction TB
+        Q["👤 Pregunta del usuario"]
+        INT{"Detección de\nintención"}
+        SEM["🔍 Búsqueda semántica\nEmbed pregunta +\ncoseno similarity en pgvector"]
+        SQL["🗃️ Consulta SQL directa\nORDER BY risk/attendance…"]
+        TOPK["Recuperar top-K\nperfiles de estudiantes"]
+        PROMPT["Construir prompt con contexto"]
+        LLM["🤖 Ollama LLM\n(mistral-nemo / llama3.1)"]
+        ANS["✅ Respuesta + fuentes citadas"]
+
+        Q --> INT
+        INT -->|semántica| SEM
+        INT -->|estructurada| SQL
+        SEM --> TOPK
+        SQL --> TOPK
+        TOPK --> PROMPT --> LLM --> ANS
+    end

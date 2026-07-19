@@ -1,0 +1,55 @@
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+backend/.venv/
+
+# Node modules & frontend builds
+node_modules/
+student-base-web/node_modules/
+student-base-web/dist/
+student-base-web/dist-ssr/
+
+# Python cache & compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Jupyter Notebooks checkpoints
+.ipynb_checkpoints
+*/.ipynb_checkpoints/*
+
+# IDEs and editors
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.DS_Store
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# --- Ignore all loose files in the root directory ---
+/*
+# Do not ignore subdirectories (so backend/ and student-base-web/ are tracked)
+!/*/
+# Specific root files we WANT to track in GitHub
+!/.gitignore
+!/README.md
+!/docker-compose.yml
+
+# Re-ignore subdirectories that are IDE-specific or should not be tracked
+.vscode/
+.idea/

@@ -1,0 +1,19 @@
+flowchart TD
+    A["📊 Step 1: Data Extraction\nExtraer registros de estudiantes\ndesde PostgreSQL"] -->
+    B["🔧 Step 2: Feature Engineering\nFeatures seleccionadas:\nsocio_numeric · entry_score\nmath_score · prog_score\ndb_score · eng_score · attendance"]
+
+    B --> C["🏷️ Step 3: Risk Labeling\nasistencia < 65% → +35 pts\nasistencia < 75% → +15 pts\npromedio notas < 40% → +35 pts\npromedio notas < 50% → +15 pts\nentry_score < 450 → +20 pts\nnivel D o E → +10 pts\nUmbral ≥ 40 pts → is_at_risk = 1"]
+
+    C --> D["🌲 Step 4: Training\nRandom Forest Classifier\nn_estimators=200 · max_depth=10\nclass_weight=balanced"]
+
+    D --> E["📈 Step 5: Evaluation\nClassification Report\n(Precision / Recall / F1)"]
+
+    E --> F["💾 Step 6: Export\nstudent_risk_model.pkl"]
+
+    subgraph INF["⚡ Real-time Inference (API)"]
+        G["API Startup\nCarga student_risk_model.pkl"] -->
+        H["Input: Student Features\n7 variables numéricas"] -->
+        I["Output: Risk Probability\n0.0 a 1.0 por estudiante"]
+    end
+
+    F -.->|cargado en| G

@@ -1,0 +1,38 @@
+flowchart LR
+    subgraph FE["🖥️ Frontend: student-base-web\n(React + Vite)"]
+        App["App.jsx\n(Main Entry)"]
+        SD["StudentDetail\n(Profile View)"]
+        SB["StatBar\n(Dashboard Metrics)"]
+        CI["Copilot IA\n(RAG panel)"]
+        App --> SD
+        SD --> SB
+        SB -.-> CI
+    end
+
+    subgraph BE["⚙️ Backend: FastAPI\nPython Server"]
+        API["REST API\nEndpoints"]
+        ML["ML Risk Model\n(Random Forest)"]
+        RAG["RAG Service\n(Ollama integration)"]
+        ORM["SQLAlchemy\nORM"]
+        API <--> ML
+        API <--> ORM
+        API --> RAG
+        RAG <--> ORM
+    end
+
+    subgraph DB["🗄️ PostgreSQL + pgvector"]
+        T1[(students)]
+        T2[(academic_history)]
+        T3[(daily_activity_logs)]
+        T4[(student_embeddings)]
+    end
+
+    subgraph LLM["🤖 Ollama LLM Server"]
+        EMB["nomic-embed-text\n(Embeddings)"]
+        LM["LLM Models\n(mistral / llama3)"]
+    end
+
+    FE -- HTTP/REST --> BE
+    BE -.-> FE
+    ORM <--> DB
+    RAG <--> LLM
