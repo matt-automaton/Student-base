@@ -302,6 +302,17 @@ def query_rag_copilot(db: Session, question: str, limit: int = 4):
     agg_context = ""
     samples = []
     
+    # Pre-calculate variables for name/last name query routing
+    _name_candidates = [w for w in q_clean.split() if w not in ["cuantos", "cuantas", "cantidad", "numero", "alumnos", "estudiantes", "de", "hay", "en", "la", "base", "datos", "del", "el", "los", "un", "con", "sobre", "por", "al"] and len(w) > 2]
+    _has_name_kw = any(kw in q_clean for kw in ["apellido", "nombre", "llamado", "se llama", "name", "last name", "surname"])
+    _matching_word_exists = False
+    if not _has_name_kw and len(_name_candidates) > 0:
+        _test_word = _name_candidates[0]
+        _matching_word_exists = db.query(Student).filter(
+            (Student.first_name.ilike(f"%{_test_word}%")) |
+            (Student.last_name.ilike(f"%{_test_word}%"))
+        ).first() is not None
+    
     # A. Count by risk range / condition (e.g. "cuantos estudiantes tienen entre 0 y 30 porciento de riesgo?")
     if any(r in q_clean for r in ["riesgo", "desercion", "risk", "desertion", "dropout"]) and any(p in q_clean for p in ["cuantos", "cuantas", "cantidad", "numero", "porcentaje", "how many", "count", "number", "percentage"]):
         # Robust regexes for ranges, less than, and more than, supporting optional percentages and articles (el, un, del, al)
@@ -344,8 +355,37 @@ def query_rag_copilot(db: Session, question: str, limit: int = 4):
                 agg_context = f"Información del Sistema: El número de estudiantes estables o con riesgo bajo (menor al 50%) es de {cnt}."
                 samples = db.query(Student).filter(Student.predicted_risk_score < val).limit(3).all()
                 is_aggregate_query = True
+    # B. Search / Count by name or last name (e.g. "cuantos alumnos de apellido sepulveda hay?")
+    elif _has_name_kw or _matching_word_exists:
+        name_match = re.search(r'(?:apellido|nombre|llamado|se llama|name|last name|surname)\s+([a-zA-ZáéíóúÁÉÍÓÚñÑ]+)', q_clean)
+        if name_match:
+            name = name_match.group(1).strip()
+        else:
+            name = _name_candidates[0] if len(_name_candidates) > 0 else ""
+        
+        if name:
+            matching_students = db.query(Student).filter(
+                (Student.first_name.ilike(f"%{name}%")) | 
+                (Student.last_name.ilike(f"%{name}%"))
+            ).all()
+            
+            is_count_query = any(kw in q_clean for kw in ["cuantos", "cuantas", "cantidad", "numero", "how many", "count", "number"])
+            if is_count_query:
+                agg_context = f"Información del Sistema: Se encontraron {len(matching_students)} estudiantes con el nombre o apellido '{name}' en la base de datos."
+                samples = matching_students[:10]
+                is_aggregate_query = True
+            else:
+                matches = []
+                for student in matching_students[:query_limit]:
+                    emb = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == student.student_id).first()
+                    if not emb:
+                        summary = create_student_summary(db, student)
+                        emb = StudentEmbedding(student_id=student.student_id, summary_text=summary)
+                    matches.append((emb, student))
+        else:
+            matches = []
 
-    # B. Total count / general student population queries
+    # C. Total count / general student population queries
     elif any(s in q_clean for s in ["estudiante", "alumno", "soldado", "student", "recruit", "sample"]) and any(p in q_clean for p in ["total", "cantidad de", "cuantos hay", "cuantos son", "cuantos tenemos", "numero de", "entre todos", "de todos", "todos los", "all", "how many", "count", "number of"]):
         total_count = db.execute(text("SELECT COUNT(*) FROM students")).scalar()
         
