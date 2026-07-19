@@ -1,6 +1,5 @@
 import os
 import random
-import datetime
 from datetime import date, timedelta
 import pandas as pd
 from faker import Faker
