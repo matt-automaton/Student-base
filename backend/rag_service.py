@@ -5,7 +5,6 @@ import urllib.error
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from models import Student, StudentEmbedding
-from pgvector.sqlalchemy import Vector
 
 OLLAMA_URL = "http://localhost:11434"
 DEFAULT_EMBEDDING_MODEL = "nomic-embed-text"
@@ -56,14 +55,24 @@ def check_rag_status():
         embed_installed = any(DEFAULT_EMBEDDING_MODEL in m for m in models)
 
     # Select LLM model
-    # Priority: 1. mistral-nemo, 2. llama3.1, 3. llama3, 4. mistral, 5. anything else available (excluding embedding)
+    # Priority: 1. mistral-nemo (Q8), 2. mistral-nemo (any), 3. llama3.1, 4. llama3, 5. mistral, 6. anything else available
     selected_llm = None
+    # 1. First priority: Mistral Nemo with Q8 quantization
     for name in models:
         if "nomic" in name or "embed" in name:
             continue
-        if "mistral-nemo" in name:
+        if "mistral-nemo" in name and "q8" in name:
             selected_llm = name
             break
+
+    # 2. Second priority: Standard Mistral Nemo
+    if not selected_llm:
+        for name in models:
+            if "nomic" in name or "embed" in name:
+                continue
+            if "mistral-nemo" in name:
+                selected_llm = name
+                break
     
     if not selected_llm:
         for name in models:
@@ -114,7 +123,7 @@ def generate_embedding(text_to_embed: str) -> list:
         with urllib.request.urlopen(req, timeout=10) as response:
             result = json.loads(response.read().decode('utf-8'))
             return result.get("embedding")
-    except urllib.error.HTTPError as e:
+    except urllib.error.HTTPError:
         # Fallback to /api/embed if 404 or other HTTP error
         try:
             req_data = json.dumps({
@@ -194,7 +203,7 @@ def create_student_summary(db: Session, student: Student) -> str:
             f"y realizar seguimiento psicológico/social dado su perfil de asistencia del {student.attendance}%."
         )
     else:
-        summary += f"\nObservación del Sistema: El estudiante se mantiene estable con bajo riesgo de deserción escolar."
+        summary += "\nObservación del Sistema: El estudiante se mantiene estable con bajo riesgo de deserción escolar."
 
     return summary
 
