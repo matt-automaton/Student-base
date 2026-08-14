@@ -1,7 +1,9 @@
-from sqlalchemy import Column, String, Integer, Float, Date, ForeignKey
-from database import Base
-from pgvector.sqlalchemy import Vector
 import datetime
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import Column, Date, Float, ForeignKey, Integer, String
+
+from database import Base
 
 
 class Student(Base):
@@ -31,4 +33,3 @@ class StudentEmbedding(Base):
 	student_id = Column(String, ForeignKey("students.student_id", ondelete="CASCADE"), primary_key=True)
 	summary_text = Column(String, nullable=False)
 	embedding = Column(Vector(768), nullable=False)
-

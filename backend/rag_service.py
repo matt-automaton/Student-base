@@ -1,12 +1,12 @@
-import json
-import re
-import httpx
-from sqlalchemy import text, func
-from sqlalchemy.orm import Session
-from models import Student, StudentEmbedding
-
 import os
+import re
 import subprocess
+
+import httpx
+from sqlalchemy import func, text
+from sqlalchemy.orm import Session
+
+from models import Student, StudentEmbedding
 
 _CACHED_OLLAMA_URL = None
 
@@ -395,13 +395,13 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int)
         "nombre", "nombres", "llamado", "llamada", "llamados", "llamadas", 
         "se llama", "se llaman", "se apellida", "se apellidan", "name", "surname"
     ]
-    name_stop_words = set([
+    name_stop_words = {
         "cuantos", "cuantas", "cantidad", "numero", "alumnos", "estudiantes", "de", "hay", 
         "en", "la", "base", "datos", "del", "el", "los", "las", "un", "una", "con", "sobre", 
         "por", "al", "que", "se", "apellido", "apellidos", "apellida", "apellidan", 
         "apellidado", "apellidados", "nombre", "nombres", "llamado", "llamada", "llamados", 
         "llamadas", "name", "surname"
-    ])
+    }
 
     _name_candidates = [w for w in q_clean.split() if w not in name_stop_words and len(w) > 2]
     _has_name_kw = any(kw in q_clean for kw in name_keywords_list)

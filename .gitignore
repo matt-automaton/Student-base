@@ -58,6 +58,7 @@ lerna-debug.log*
 !/.gitignore
 !/README.md
 !/docker-compose.yml
+!/ruff.toml
 
 # Re-ignore subdirectories that are IDE-specific or should not be tracked
 .vscode/

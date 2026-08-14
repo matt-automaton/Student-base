@@ -1,10 +1,11 @@
 import os
-import pandas as pd
-from sqlalchemy import create_engine
-from sklearn.model_selection import train_test_split
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import classification_report, roc_auc_score, confusion_matrix
+
 import joblib
+import pandas as pd
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import classification_report, confusion_matrix, roc_auc_score
+from sklearn.model_selection import train_test_split
+from sqlalchemy import create_engine
 
 # 1. CONEXIÓN A BASE DE DATOS
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))

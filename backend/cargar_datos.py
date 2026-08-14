@@ -1,6 +1,8 @@
 import os
+
 import pandas as pd
 from sqlalchemy import create_engine, text
+
 from generar_datos import poblar_stats_db
 
 # Conexión al contenedor en puerto 5433

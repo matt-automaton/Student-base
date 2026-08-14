@@ -1,19 +1,26 @@
-from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, BackgroundTasks, Query
-from sqlalchemy import text
+import io
+from typing import List, Optional
+
+import joblib
+import pandas as pd
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 from sqlalchemy.orm import Session
-from database import engine, SessionLocal
+
+from database import SessionLocal, engine
 import models
 from models import Student
-from schemas import (
-    StudentCreate, StudentUpdate, StudentResponseSchema,
-    DashboardStatsResponse, RagQueryRequest, RagSyncRequest, UnloadModelRequest
-)
-import pandas as pd
-import io
-import joblib
-from typing import List, Optional
 import rag_service
+from schemas import (
+    DashboardStatsResponse,
+    RagQueryRequest,
+    RagSyncRequest,
+    StudentCreate,
+    StudentResponseSchema,
+    StudentUpdate,
+    UnloadModelRequest,
+)
 
 # Helper for background tasks
 async def background_sync_rag_embeddings():
