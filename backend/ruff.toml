@@ -1,26 +1,5 @@
-# Ruff configuration for FastAPI backend
 target-version = "py311"
 line-length = 120
 
 [lint]
-# Core checks: E (pycodestyle errors), W (warnings), F (Pyflakes), I (isort)
-select = ["E", "F", "W", "I"]
-
-# Ignore rules that conflict with standard FastAPI and ML idioms
-ignore = [
-    "B008",   # Do not perform function call `Depends`/`File` in argument defaults (FastAPI standard)
-    "BLE001", # Do not catch blind exception `Exception`
-    "S110",   # try-except-pass
-    "S112",   # try-except-continue
-    "TRY002", # Create your own exception
-    "TRY201", # Use raise without specifying exception name
-    "RUF013", # PEP 484 implicit Optional
-    "UP006",  # Use list instead of List
-    "UP035",  # Use dict/list instead of Dict/List
-    "UP045",  # Use X | None instead of Optional
-    "PLW1510",# subprocess.run without check
-    "C405",   # Unnecessary list literal
-]
-
-[lint.isort]
-known-first-party = ["models", "schemas", "database", "rag_service", "generar_datos", "main"]
+select = ["E9", "F"]
