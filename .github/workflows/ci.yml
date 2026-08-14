@@ -78,7 +78,7 @@ jobs:
 
       - name: Run Linter (Ruff)
         working-directory: backend
-        run: ruff check .
+        run: ruff check . --select E,F,W --ignore E501,B008,BLE001
 
       - name: Run Tests (Pytest)
         working-directory: backend

@@ -1,0 +1,13 @@
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = [
+    "E501",   # Line length
+    "B008",   # FastAPI Depends/File/Query in argument defaults
+    "BLE001", # Blind exception catching
+    "S110",
+    "S112",
+]
