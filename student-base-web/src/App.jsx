@@ -251,6 +251,7 @@ const handleFileUpload = async (e) => {
     setStudents(data);
 
   } catch (error) {
+    console.error("Error al subir archivo:", error);
     alert("❌ Error al subir el archivo. Revisa que el Excel tenga el formato correcto.");
   }
 
@@ -275,6 +276,7 @@ const handleSyncEmbeddings = async () => {
     const status = await getRagStatus();
     setCopilotStatus(status);
   } catch (error) {
+    console.error("Error al sincronizar embeddings:", error);
     alert("❌ Error al sincronizar embeddings. Asegúrate de tener Ollama corriendo con el modelo nomic-embed-text.");
   } finally {
     setSyncingEmbeddings(false);

@@ -1,60 +1,42 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import './StudentModal.css';
 
-const StudentModal = ({ isOpen, mode, studentData, onClose, onSave }) => {
-  const [formData, setFormData] = useState({
-    student_id: '',
-    first_name: '',
-    last_name: '',
-    email: '',
-    socioeconomic_level: 'C',
-    entry_score: 500,
-    math_score: 0,
-    prog_score: 0,
-    db_score: 0,
-    eng_score: 0,
-    attendance: 0
-  });
+const DEFAULT_FORM = {
+  student_id: '',
+  first_name: '',
+  last_name: '',
+  email: '',
+  socioeconomic_level: 'C',
+  entry_score: 500,
+  math_score: 0,
+  prog_score: 0,
+  db_score: 0,
+  eng_score: 0,
+  attendance: 0
+};
 
+const getInitialFormData = (mode, studentData) => {
+  if (mode === 'edit' && studentData) {
+    return {
+      student_id: studentData.student_id || '',
+      first_name: studentData.first_name || '',
+      last_name: studentData.last_name || '',
+      email: studentData.email || '',
+      socioeconomic_level: studentData.socioeconomic_level || 'C',
+      entry_score: studentData.entry_score || 500,
+      math_score: studentData.stats?.math ?? studentData.math_score ?? 0,
+      prog_score: studentData.stats?.prog ?? studentData.prog_score ?? 0,
+      db_score: studentData.stats?.db ?? studentData.db_score ?? 0,
+      eng_score: studentData.stats?.eng ?? studentData.eng_score ?? 0,
+      attendance: studentData.stats?.attendance ?? studentData.attendance ?? 0
+    };
+  }
+  return DEFAULT_FORM;
+};
+
+const StudentModalDialog = ({ mode, studentData, onClose, onSave }) => {
+  const [formData, setFormData] = useState(() => getInitialFormData(mode, studentData));
   const [errors, setErrors] = useState({});
-
-  useEffect(() => {
-    if (isOpen) {
-      if (mode === 'edit' && studentData) {
-        setFormData({
-          student_id: studentData.student_id || '',
-          first_name: studentData.first_name || '',
-          last_name: studentData.last_name || '',
-          email: studentData.email || '',
-          socioeconomic_level: studentData.socioeconomic_level || 'C',
-          entry_score: studentData.entry_score || 500,
-          math_score: studentData.stats?.math ?? studentData.math_score ?? 0,
-          prog_score: studentData.stats?.prog ?? studentData.prog_score ?? 0,
-          db_score: studentData.stats?.db ?? studentData.db_score ?? 0,
-          eng_score: studentData.stats?.eng ?? studentData.eng_score ?? 0,
-          attendance: studentData.stats?.attendance ?? studentData.attendance ?? 0
-        });
-      } else {
-        // Reset form for create mode
-        setFormData({
-          student_id: '',
-          first_name: '',
-          last_name: '',
-          email: '',
-          socioeconomic_level: 'C',
-          entry_score: 500,
-          math_score: 0,
-          prog_score: 0,
-          db_score: 0,
-          eng_score: 0,
-          attendance: 0
-        });
-      }
-      setErrors({});
-    }
-  }, [isOpen, mode, studentData]);
-
-  if (!isOpen) return null;
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -291,6 +273,19 @@ const StudentModal = ({ isOpen, mode, studentData, onClose, onSave }) => {
         </form>
       </div>
     </div>
+  );
+};
+
+const StudentModal = ({ isOpen, mode, studentData, onClose, onSave }) => {
+  if (!isOpen) return null;
+  return (
+    <StudentModalDialog
+      key={`${mode}-${studentData?.student_id || 'new'}`}
+      mode={mode}
+      studentData={studentData}
+      onClose={onClose}
+      onSave={onSave}
+    />
   );
 };
 

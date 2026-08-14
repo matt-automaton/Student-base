@@ -1,4 +1,3 @@
-import pandas as pd
 from sqlalchemy import create_engine, text
 
 # Configuración de tu base de datos local

@@ -84,6 +84,13 @@ app.add_middleware(
 )
 
 # Tables creation
+try:
+    with engine.connect() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
+        conn.commit()
+except Exception as e:
+    print(f"Warning: Could not create pgvector extension: {e}")
+
 models.Base.metadata.create_all(bind=engine)
 
 # Attempt to enable PostgreSQL unaccent extension safely
