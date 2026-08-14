@@ -1,45 +1,115 @@
-import json
+import os
 import re
-import urllib.request
-import urllib.error
-from sqlalchemy import text
+import subprocess
+
+import httpx
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
+
 from models import Student, StudentEmbedding
 
-OLLAMA_URL = "http://localhost:11434"
+_CACHED_OLLAMA_URL = None
+
+def get_ollama_url() -> str:
+    global _CACHED_OLLAMA_URL
+    if _CACHED_OLLAMA_URL:
+        return _CACHED_OLLAMA_URL
+
+    env_url = os.getenv("OLLAMA_URL")
+    if env_url:
+        _CACHED_OLLAMA_URL = env_url.rstrip("/")
+        return _CACHED_OLLAMA_URL
+
+    # 1. Try localhost / 127.0.0.1
+    for candidate in ["http://localhost:11434", "http://127.0.0.1:11434"]:
+        try:
+            response = httpx.get(f"{candidate}/api/tags", timeout=1.0)
+            if response.status_code == 200:
+                _CACHED_OLLAMA_URL = candidate
+                return candidate
+        except Exception:
+            pass
+
+    # 2. Try WSL default gateway IP (for WSL2 connecting to host Ollama)
+    try:
+        res = subprocess.run(["ip", "route", "show", "default"], capture_output=True, text=True, timeout=1)
+        if res.returncode == 0 and res.stdout:
+            parts = res.stdout.split()
+            if len(parts) >= 3:
+                gw_ip = parts[2]
+                wsl_candidate = f"http://{gw_ip}:11434"
+                response = httpx.get(f"{wsl_candidate}/api/tags", timeout=1.0)
+                if response.status_code == 200:
+                    _CACHED_OLLAMA_URL = wsl_candidate
+                    return wsl_candidate
+    except Exception:
+        pass
+
+    _CACHED_OLLAMA_URL = "http://localhost:11434"
+    return _CACHED_OLLAMA_URL
+
 DEFAULT_EMBEDDING_MODEL = "nomic-embed-text"
 
-def get_ollama_models():
-    """Retrieves list of downloaded models in local Ollama."""
+async def get_ollama_models() -> list:
+    """Retrieves list of downloaded models in local Ollama asynchronously."""
+    ollama_url = get_ollama_url()
     try:
-        req = urllib.request.Request(f"{OLLAMA_URL}/api/tags")
-        with urllib.request.urlopen(req, timeout=3) as response:
-            data = json.loads(response.read().decode('utf-8'))
-            return [m['name'] for m in data.get('models', [])]
+        async with httpx.AsyncClient() as client:
+            response = await client.get(f"{ollama_url}/api/tags", timeout=3.0)
+            if response.status_code == 200:
+                data = response.json()
+                return [m['name'] for m in data.get('models', [])]
     except Exception:
-        return []
+        pass
+    return []
 
-def pull_ollama_model(model_name: str):
-    """Triggers model download in Ollama."""
+async def pull_ollama_model(model_name: str):
+    """Triggers model download in Ollama asynchronously."""
     try:
-        req = urllib.request.Request(
-            f"{OLLAMA_URL}/api/pull",
-            data=json.dumps({"name": model_name, "stream": False}).encode('utf-8'),
-            headers={"Content-Type": "application/json"}
-        )
-        with urllib.request.urlopen(req, timeout=120) as response:
-            return json.loads(response.read().decode('utf-8'))
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                f"{get_ollama_url()}/api/pull",
+                json={"name": model_name, "stream": False},
+                timeout=120.0
+            )
+            if response.status_code == 200:
+                return response.json()
     except Exception as e:
         print(f"Error pulling model {model_name}: {e}")
         return None
 
-def check_rag_status():
-    """Checks connection to Ollama and ensures the embedding model is present."""
-    models = get_ollama_models()
+_LAST_LOADED_LLM_MODEL = None
+
+async def unload_ollama_model(model_name: str = None) -> bool:
+    """Unloads a model from memory in local Ollama asynchronously."""
+    global _LAST_LOADED_LLM_MODEL
+    target = model_name or _LAST_LOADED_LLM_MODEL
+    if not target:
+        return False
+    try:
+        ollama_url = get_ollama_url()
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                f"{ollama_url}/api/generate",
+                json={"model": target, "keep_alive": 0},
+                timeout=5.0
+            )
+            if response.status_code == 200:
+                print(f"Successfully unloaded Ollama model '{target}' from memory.")
+                if target == _LAST_LOADED_LLM_MODEL:
+                    _LAST_LOADED_LLM_MODEL = None
+                return True
+    except Exception as e:
+        print(f"Error unloading model {target}: {e}")
+        return False
+
+async def check_rag_status():
+    """Checks connection to Ollama and ensures the embedding model is present asynchronously."""
+    models = await get_ollama_models()
     if not models:
         return {
             "status": "Ollama Offline",
-            "message": "No se pudo conectar a Ollama en http://localhost:11434. Asegúrate de que esté iniciado.",
+            "message": f"No se pudo conectar a Ollama en {get_ollama_url()}. Asegúrate de que esté iniciado.",
             "embedding_model": DEFAULT_EMBEDDING_MODEL,
             "embedding_model_installed": False,
             "llm_model": None
@@ -48,21 +118,28 @@ def check_rag_status():
     # Check for embedding model
     embed_installed = any(DEFAULT_EMBEDDING_MODEL in m for m in models)
     if not embed_installed:
-        # Attempt to auto-pull the embedding model (as it's small)
         print(f"Embedding model '{DEFAULT_EMBEDDING_MODEL}' not found. Attempting auto-pull...")
-        pull_ollama_model(DEFAULT_EMBEDDING_MODEL)
-        models = get_ollama_models()
+        await pull_ollama_model(DEFAULT_EMBEDDING_MODEL)
+        models = await get_ollama_models()
         embed_installed = any(DEFAULT_EMBEDDING_MODEL in m for m in models)
 
     # Select LLM model
-    # Priority: 1. mistral-nemo, 2. llama3.1, 3. llama3, 4. mistral, 5. anything else available (excluding embedding)
+    # Priority: 1. mistral-nemo (Q4/standard), 2. mistral-nemo (Q8), 3. llama3.1, 4. llama3, 5. mistral, 6. anything else available
     selected_llm = None
     for name in models:
         if "nomic" in name or "embed" in name:
             continue
-        if "mistral-nemo" in name:
+        if "mistral-nemo" in name and "q8" not in name:
             selected_llm = name
             break
+
+    if not selected_llm:
+        for name in models:
+            if "nomic" in name or "embed" in name:
+                continue
+            if "mistral-nemo" in name:
+                selected_llm = name
+                break
     
     if not selected_llm:
         for name in models:
@@ -95,46 +172,39 @@ def check_rag_status():
         "all_models": models
     }
 
-def generate_embedding(text_to_embed: str) -> list:
-    """Queries local Ollama to embed the text summary."""
+async def generate_embedding(text_to_embed: str, is_query: bool = False) -> list:
+    """Queries local Ollama asynchronously to embed the text summary or search query."""
+    prefix = "search_query: " if is_query else "search_document: "
+    formatted_input = f"{prefix}{text_to_embed}"
+
+    ollama_url = get_ollama_url()
     try:
-        # We try the legacy /api/embeddings first, then fallback to /api/embed
-        req_data = json.dumps({
-            "model": DEFAULT_EMBEDDING_MODEL,
-            "prompt": text_to_embed
-        }).encode('utf-8')
-        
-        req = urllib.request.Request(
-            f"{OLLAMA_URL}/api/embeddings",
-            data=req_data,
-            headers={"Content-Type": "application/json"}
-        )
-        
-        with urllib.request.urlopen(req, timeout=10) as response:
-            result = json.loads(response.read().decode('utf-8'))
-            return result.get("embedding")
-    except urllib.error.HTTPError:
-        # Fallback to /api/embed if 404 or other HTTP error
-        try:
-            req_data = json.dumps({
-                "model": DEFAULT_EMBEDDING_MODEL,
-                "input": text_to_embed
-            }).encode('utf-8')
-            
-            req = urllib.request.Request(
-                f"{OLLAMA_URL}/api/embed",
-                data=req_data,
-                headers={"Content-Type": "application/json"}
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                f"{ollama_url}/api/embeddings",
+                json={"model": DEFAULT_EMBEDDING_MODEL, "prompt": formatted_input},
+                timeout=10.0
             )
-            with urllib.request.urlopen(req, timeout=10) as response:
-                result = json.loads(response.read().decode('utf-8'))
-                embeddings = result.get("embeddings")
-                if embeddings and len(embeddings) > 0:
-                    return embeddings[0]
+            if response.status_code == 200:
+                result = response.json()
+                return result.get("embedding")
+    except Exception as e:
+        # Fallback to /api/embed
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{ollama_url}/api/embed",
+                    json={"model": DEFAULT_EMBEDDING_MODEL, "input": formatted_input},
+                    timeout=10.0
+                )
+                if response.status_code == 200:
+                    result = response.json()
+                    embeddings = result.get("embeddings")
+                    if embeddings and len(embeddings) > 0:
+                        return embeddings[0]
         except Exception as inner_e:
             print(f"Fallback embedding generation failed: {inner_e}")
             raise inner_e
-    except Exception as e:
         print(f"Embedding generation failed: {e}")
         raise e
 
@@ -185,11 +255,23 @@ def create_student_summary(db: Session, student: Student) -> str:
         f" - Entregas de evaluaciones fuera de plazo / atrasadas: {total_late} entregas."
     )
     
+    # Dynamic low subjects for observation
+    low_subjects = []
+    if student.math_score is not None and student.math_score < 50:
+        low_subjects.append("Matemáticas")
+    if student.prog_score is not None and student.prog_score < 50:
+        low_subjects.append("Programación")
+    if student.db_score is not None and student.db_score < 50:
+        low_subjects.append("Base de Datos (BBDD)")
+    if student.eng_score is not None and student.eng_score < 50:
+        low_subjects.append("Inglés")
+        
     # Recommendation flavor
     if student.predicted_risk_score > 0.50:
+        subjects_str = ", ".join(low_subjects) if low_subjects else "las asignaturas descendidas"
         summary += (
             f"\nObservación del Sistema: El estudiante presenta un RIESGO CRÍTICO de deserción del {int(student.predicted_risk_score * 100)}%. "
-            f"Se aconseja encarecidamente agendar tutorías académicas prioritarias en Matemáticas y Base de Datos, "
+            f"Se aconseja encarecidamente agendar tutorías académicas prioritarias en {subjects_str}, "
             f"y realizar seguimiento psicológico/social dado su perfil de asistencia del {student.attendance}%."
         )
     else:
@@ -197,9 +279,30 @@ def create_student_summary(db: Session, student: Student) -> str:
 
     return summary
 
-def sync_embeddings(db: Session):
-    """Generates embeddings for any students who do not have one cached."""
-    status = check_rag_status()
+async def upsert_student_embedding(db: Session, student: Student) -> StudentEmbedding:
+    """Creates or updates the vector embedding for a single student asynchronously."""
+    summary = create_student_summary(db, student)
+    vector = await generate_embedding(summary, is_query=False)
+    
+    existing = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == student.student_id).first()
+    if existing:
+        existing.summary_text = summary
+        existing.embedding = vector
+        db_embedding = existing
+    else:
+        db_embedding = StudentEmbedding(
+            student_id=student.student_id,
+            summary_text=summary,
+            embedding=vector
+        )
+        db.add(db_embedding)
+        
+    db.commit()
+    return db_embedding
+
+async def sync_embeddings(db: Session, force_reembed: bool = False):
+    """Generates embeddings for students asynchronously (optionally re-embeddings existing ones if force_reembed is True)."""
+    status = await check_rag_status()
     if not status["embedding_model_installed"]:
         raise Exception("Ollama embedding model not installed/available. Connect Ollama first.")
 
@@ -207,23 +310,26 @@ def sync_embeddings(db: Session):
     count_synced = 0
     
     for s in students:
-        # Check if already exists
         exists = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == s.student_id).first()
-        if exists:
+        if exists and not force_reembed:
             continue
             
         summary = create_student_summary(db, s)
-        vector = generate_embedding(summary)
+        vector = await generate_embedding(summary, is_query=False)
         
-        db_embedding = StudentEmbedding(
-            student_id=s.student_id,
-            summary_text=summary,
-            embedding=vector
-        )
-        db.add(db_embedding)
+        if exists:
+            exists.summary_text = summary
+            exists.embedding = vector
+        else:
+            db_embedding = StudentEmbedding(
+                student_id=s.student_id,
+                summary_text=summary,
+                embedding=vector
+            )
+            db.add(db_embedding)
+            
         count_synced += 1
         
-        # Commit periodically
         if count_synced % 20 == 0:
             db.commit()
             
@@ -235,53 +341,37 @@ def remove_accents(input_str: str) -> str:
     nfkd_form = unicodedata.normalize('NFKD', input_str)
     return "".join([c for c in nfkd_form if not unicodedata.combining(c)])
 
-def query_rag_copilot(db: Session, question: str, limit: int = 4):
-    """Retrieves matching students and queries the LLM for a context-aware answer."""
-    status = check_rag_status()
-    if not status["llm_model"]:
-        return {
-            "answer": "Error: No se encontró ningún LLM disponible en tu servidor Ollama local (se necesita Mistral Nemo, Llama3.1 o similar).",
-            "sources": []
-        }
-    
-    # Extract number if present in query, default to limit
-    extracted_nums = [int(n) for n in re.findall(r'\b\d+\b', question)]
-    query_limit = extracted_nums[0] if extracted_nums else limit
-    # Cap between 1 and 20 to prevent overload
-    query_limit = max(1, min(query_limit, 20))
-
-    # Detect structured / analytical query intents (normalize to remove accents/tildes)
+def _try_structured_intent_routing(db: Session, question: str, query_limit: int):
+    """
+    Attempts to route structured / analytical queries to SQL aggregations or DB queries directly.
+    Returns a tuple: (matches, is_aggregate_query, agg_context)
+    If no structured intent is detected, matches will be None.
+    """
     q_normalized = remove_accents(question.lower())
     q_clean = re.sub(r'[¿?]', '', q_normalized).strip()
-    
-    # 1. Highest Risk
+
     high_risk_keywords = [
         "mas riesgo", "mayor riesgo", "highest risk", "most risk", 
         "alto riesgo", "riesgo critico", "peores alumnos", 
         "mayor probabilidad", "mas propensos"
     ]
-    # 2. Lowest Risk
     low_risk_keywords = [
         "menos riesgo", "menor riesgo", "lowest risk", "least risk", "bajo riesgo", 
         "estables", "mejores alumnos", "menor probabilidad", "mas seguros"
     ]
-    # 3. Lowest Attendance
     low_attendance_keywords = [
         "baja asistencia", "menor asistencia", "peor asistencia", "lowest attendance", 
         "low attendance", "faltan mas", "menos asisten", "menor porcentaje de asistencia"
     ]
-    # 4. Highest Attendance
     high_attendance_keywords = [
         "alta asistencia", "mayor asistencia", "mejor asistencia", "highest attendance", 
         "high attendance", "mas asisten", "asisten mas", "mayor porcentaje de asistencia"
     ]
-    # 5. Worst Grades / Performance
     worst_grades_keywords = [
         "peores notas", "peor rendimiento", "bajas notas", "bajos promedios", 
         "peores promedios", "lowest grades", "worst grades", "worst performance", 
         "reprobados", "reprobando", "rojos", "promedios rojos"
     ]
-    # 6. Best Grades / Performance
     best_grades_keywords = [
         "mejores notas", "mejor rendimiento", "altas notas", "altos promedios", 
         "mejores promedios", "highest grades", "best grades", "best performance", 
@@ -291,10 +381,56 @@ def query_rag_copilot(db: Session, question: str, limit: int = 4):
     is_aggregate_query = False
     agg_context = ""
     samples = []
-    
-    # A. Count by risk range / condition (e.g. "cuantos estudiantes tienen entre 0 y 30 porciento de riesgo?")
+    matches = None
+
+    # Safe name filter helper to avoid exceptions if PostgreSQL unaccent extension is missing
+    def safe_name_filter(name_str):
+        try:
+            return (func.unaccent(Student.first_name).ilike(f"%{name_str}%")) | (func.unaccent(Student.last_name).ilike(f"%{name_str}%"))
+        except Exception:
+            return (Student.first_name.ilike(f"%{name_str}%")) | (Student.last_name.ilike(f"%{name_str}%"))
+
+    name_keywords_list = [
+        "apellido", "apellidos", "apellida", "apellidan", "apellidado", "apellidados", 
+        "nombre", "nombres", "llamado", "llamada", "llamados", "llamadas", 
+        "se llama", "se llaman", "se apellida", "se apellidan", "name", "surname"
+    ]
+    name_stop_words = {
+        "cuantos", "cuantas", "cantidad", "numero", "alumnos", "estudiantes", "de", "hay", 
+        "en", "la", "base", "datos", "del", "el", "los", "las", "un", "una", "con", "sobre", 
+        "por", "al", "que", "se", "apellido", "apellidos", "apellida", "apellidan", 
+        "apellidado", "apellidados", "nombre", "nombres", "llamado", "llamada", "llamados", 
+        "llamadas", "name", "surname"
+    }
+
+    _name_candidates = [w for w in q_clean.split() if w not in name_stop_words and len(w) > 2]
+    _has_name_kw = any(kw in q_clean for kw in name_keywords_list)
+    _matching_word_exists = False
+    _matched_name_term = ""
+
+    if not _has_name_kw and len(_name_candidates) > 0:
+        for cand in _name_candidates:
+            # Check candidate directly
+            try:
+                if db.query(Student).filter(safe_name_filter(cand)).first() is not None:
+                    _matching_word_exists = True
+                    _matched_name_term = cand
+                    break
+            except Exception:
+                pass
+            # If plural (e.g. 'marias'), check singular 'maria'
+            if cand.endswith('s') and len(cand) > 3:
+                singular_cand = cand[:-1]
+                try:
+                    if db.query(Student).filter(safe_name_filter(singular_cand)).first() is not None:
+                        _matching_word_exists = True
+                        _matched_name_term = singular_cand
+                        break
+                except Exception:
+                    pass
+
+    # A. Count by risk range / condition
     if any(r in q_clean for r in ["riesgo", "desercion", "risk", "desertion", "dropout"]) and any(p in q_clean for p in ["cuantos", "cuantas", "cantidad", "numero", "porcentaje", "how many", "count", "number", "percentage"]):
-        # Robust regexes for ranges, less than, and more than, supporting optional percentages and articles (el, un, del, al)
         range_match = re.search(r'(?:entre|rango|de|del|between|range|from)\s+(?:un\s+|el\s+)?(\d+)\s*(?:%|porciento|por\s+ciento|percent)?\s+(?:y|a|al|to|-)\s+(?:un\s+|el\s+)?(\d+)\s*(?:%|porciento|por\s+ciento|percent)?', q_clean)
         less_match = re.search(r'(?:menos\s+(?:de|del)|bajo\s*(?:el)?|menor\s+(?:a|al)|por\s+debajo\s+(?:de|del)|less\s+than|under|below)\s+(\d+)\s*(?:%|porciento|por\s+ciento|percent)?', q_clean)
         more_match = re.search(r'(?:mas\s+(?:de|del)|sobre\s*(?:el)?|mayor\s+(?:a|al)|por\s+encima\s+(?:de|del)|more\s+than|over|above)\s+(\d+)\s*(?:%|porciento|por\s+ciento|percent)?', q_clean)
@@ -319,7 +455,6 @@ def query_rag_copilot(db: Session, question: str, limit: int = 4):
             samples = db.query(Student).filter(Student.predicted_risk_score > val).limit(3).all()
             is_aggregate_query = True
         else:
-            # Fallback counts for high risk / low risk status queries without explicit numbers
             crit_match = any(w in q_clean for w in ["critico", "alto", "elevado", "desercion", "at risk", "critical", "high risk", "dropout"])
             low_match = any(w in q_clean for w in ["bajo", "estable", "seguro", "low risk", "stable", "safe"])
             if crit_match:
@@ -335,11 +470,60 @@ def query_rag_copilot(db: Session, question: str, limit: int = 4):
                 samples = db.query(Student).filter(Student.predicted_risk_score < val).limit(3).all()
                 is_aggregate_query = True
 
-    # B. Total count / general student population queries
+    # B. Search / Count by name or last name
+    elif _has_name_kw or _matching_word_exists:
+        name_match = re.search(r'(?:apellido|apellidos|apellida|apellidan|apellidado|apellidados|nombre|nombres|llamado|llamada|llamados|llamadas|se llama|se llaman|se apellida|se apellidan|name|surname)\s+(?:de\s+)?([a-zA-ZáéíóúÁÉÍÓÚñÑ]+)', q_clean)
+        name = name_match.group(1).strip() if name_match else (_matched_name_term or (_name_candidates[0] if len(_name_candidates) > 0 else ""))
+        
+        # Strip trailing 's' if singular matches
+        if name.endswith('s') and len(name) > 3:
+            try:
+                if db.query(Student).filter(safe_name_filter(name[:-1])).first() is not None:
+                    name = name[:-1]
+            except Exception:
+                pass
+        
+        if name:
+            matching_students = db.query(Student).filter(safe_name_filter(name)).all()
+            is_count_query = any(kw in q_clean for kw in ["cuantos", "cuantas", "cantidad", "numero", "how many", "count", "number"])
+            if is_count_query:
+                agg_context = f"Información del Sistema: Se encontraron {len(matching_students)} estudiantes con el nombre o apellido '{name}' en la base de datos."
+                samples = matching_students[:10]
+                is_aggregate_query = True
+            else:
+                is_high_risk = any(kw in q_clean for kw in high_risk_keywords)
+                is_low_risk = any(kw in q_clean for kw in low_risk_keywords)
+                is_low_attendance = any(kw in q_clean for kw in low_attendance_keywords)
+                is_high_attendance = any(kw in q_clean for kw in high_attendance_keywords)
+                is_worst_grades = any(kw in q_clean for kw in worst_grades_keywords)
+                is_best_grades = any(kw in q_clean for kw in best_grades_keywords)
+
+                if is_high_risk:
+                    matching_students.sort(key=lambda s: s.predicted_risk_score if s.predicted_risk_score is not None else 0.0, reverse=True)
+                elif is_low_risk:
+                    matching_students.sort(key=lambda s: s.predicted_risk_score if s.predicted_risk_score is not None else 0.0)
+                elif is_low_attendance:
+                    matching_students.sort(key=lambda s: s.attendance if s.attendance is not None else 0.0)
+                elif is_high_attendance:
+                    matching_students.sort(key=lambda s: s.attendance if s.attendance is not None else 0.0, reverse=True)
+                elif is_worst_grades:
+                    matching_students.sort(key=lambda s: (s.math_score or 0) + (s.prog_score or 0) + (s.db_score or 0) + (s.eng_score or 0))
+                elif is_best_grades:
+                    matching_students.sort(key=lambda s: (s.math_score or 0) + (s.prog_score or 0) + (s.db_score or 0) + (s.eng_score or 0), reverse=True)
+
+                matches = []
+                for student in matching_students[:query_limit]:
+                    emb = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == student.student_id).first()
+                    if not emb:
+                        summary = create_student_summary(db, student)
+                        emb = StudentEmbedding(student_id=student.student_id, summary_text=summary)
+                    matches.append((emb, student))
+        else:
+            matches = []
+
+    # C. Total count / general student population queries
     elif any(s in q_clean for s in ["estudiante", "alumno", "soldado", "student", "recruit", "sample"]) and any(p in q_clean for p in ["total", "cantidad de", "cuantos hay", "cuantos son", "cuantos tenemos", "numero de", "entre todos", "de todos", "todos los", "all", "how many", "count", "number of"]):
         total_count = db.execute(text("SELECT COUNT(*) FROM students")).scalar()
-        
-        # Calculate overview stats for general context
         avg_res = db.execute(text("SELECT AVG(predicted_risk_score), AVG(attendance) FROM students")).first()
         avg_risk = float(avg_res[0]) if avg_res and avg_res[0] is not None else 0.0
         avg_att = float(avg_res[1]) if avg_res and avg_res[1] is not None else 0.0
@@ -353,31 +537,30 @@ def query_rag_copilot(db: Session, question: str, limit: int = 4):
         samples = db.query(Student).limit(3).all()
         is_aggregate_query = True
 
-    # C. Average attendance query
+    # D. Average attendance query
     elif any(a in q_clean for a in ["asistencia", "attendance"]) and any(p in q_clean for p in ["promedio", "media", "average", "general"]):
         avg_att = db.execute(text("SELECT AVG(attendance) FROM students")).scalar()
-        agg_context = f"Información del Sistema: El porcentaje de asistencia promedio general en toda la institución es de {round(float(avg_att), 2)}%."
+        agg_context = f"Información del Sistema: El porcentaje de asistencia promedio general en toda la institución es de {round(float(avg_att or 0), 2)}%."
         samples = db.query(Student).order_by(Student.attendance.asc()).limit(3).all()
         is_aggregate_query = True
 
-    # D. Average grades query
+    # E. Average grades query
     elif any(g in q_clean for g in ["promedio", "average"]) and any(w in q_clean for w in ["nota", "rendimiento", "ramo", "asignatura", "materia", "curso", "general", "calificacion", "matematica", "programacion", "base de datos", "bbdd", "ingles", "grade", "performance", "subject", "class", "math", "programming", "database", "english"]):
         avg_scores = db.execute(text("SELECT AVG(math_score), AVG(prog_score), AVG(db_score), AVG(eng_score) FROM students")).first()
         if avg_scores:
             m_avg, p_avg, d_avg, e_avg = avg_scores
             agg_context = (
                 f"Información del Sistema: El rendimiento promedio general por asignatura en la institución es:\n"
-                f" - Matemáticas: {round(float(m_avg), 1)}%\n"
-                f" - Programación: {round(float(p_avg), 1)}%\n"
-                f" - Base de Datos (BBDD): {round(float(d_avg), 1)}%\n"
-                f" - Inglés: {round(float(e_avg), 1)}%\n"
+                f" - Matemáticas: {round(float(m_avg or 0), 1)}%\n"
+                f" - Programación: {round(float(p_avg or 0), 1)}%\n"
+                f" - Base de Datos (BBDD): {round(float(d_avg or 0), 1)}%\n"
+                f" - Inglés: {round(float(e_avg or 0), 1)}%\n"
             )
             samples = db.query(Student).limit(3).all()
             is_aggregate_query = True
 
-    # E. Most common / distribution of risk
+    # F. Most common / distribution of risk
     elif any(r in q_clean for r in ["riesgo", "desercion", "risk", "desertion", "dropout"]) and any(kw in q_clean for kw in ["mas comun", "mas frecuente", "moda", "distribucion", "tasa de", "promedio", "general", "most common", "frequency", "mode", "distribution", "rate", "average"]):
-        # 1. Mode risk score
         mode_res = db.execute(text("""
             SELECT predicted_risk_score, COUNT(*) 
             FROM students 
@@ -388,15 +571,13 @@ def query_rag_copilot(db: Session, question: str, limit: int = 4):
         mode_val = float(mode_res[0]) if mode_res else 0.0
         mode_cnt = mode_res[1] if mode_res else 0
         
-        # 2. Avg, min, max risk
         agg_res = db.execute(text("SELECT AVG(predicted_risk_score), MIN(predicted_risk_score), MAX(predicted_risk_score), COUNT(*) FROM students")).first()
         avg_val = float(agg_res[0]) if agg_res and agg_res[0] is not None else 0.0
         min_val = float(agg_res[1]) if agg_res and agg_res[1] is not None else 0.0
         max_val = float(agg_res[2]) if agg_res and agg_res[2] is not None else 0.0
         total_cnt = agg_res[3] if agg_res else 0
         
-        # 3. Counts by level
-        crit_cnt = db.execute(text("SELECT COUNT(*) FROM students WHERE predicted_risk_score >= 0.5")).scalar()
+        crit_cnt = db.execute(text("SELECT COUNT(*) FROM students WHERE predicted_risk_score >= 0.5")).scalar() or 0
         stable_cnt = total_cnt - crit_cnt
         
         agg_context = (
@@ -404,24 +585,16 @@ def query_rag_copilot(db: Session, question: str, limit: int = 4):
             f" - Total de estudiantes analizados: {total_cnt}\n"
             f" - Probabilidad de deserción promedio: {round(avg_val * 100, 1)}%\n"
             f" - Probabilidad de deserción más común (moda): {int(mode_val * 100)}% (afecta a {mode_cnt} estudiantes, "
-            f"es decir, el {round((mode_cnt / total_cnt) * 100, 1)}% del total)\n"
+            f"es decir, el {round((mode_cnt / total_cnt) * 100, 1) if total_cnt else 0}% del total)\n"
             f" - Rango de riesgo: desde un mínimo de {int(min_val * 100)}% hasta un máximo de {int(max_val * 100)}%\n"
-            f" - Estudiantes con riesgo CRÍTICO (>= 50%): {crit_cnt} (el {round((crit_cnt / total_cnt) * 100, 1)}%)\n"
-            f" - Estudiantes estables o de bajo riesgo (< 50%): {stable_cnt} (el {round((stable_cnt / total_cnt) * 100, 1)}%)\n"
+            f" - Estudiantes con riesgo CRÍTICO (>= 50%): {crit_cnt} (el {round((crit_cnt / total_cnt) * 100, 1) if total_cnt else 0}%)\n"
+            f" - Estudiantes estables o de bajo riesgo (< 50%): {stable_cnt} (el {round((stable_cnt / total_cnt) * 100, 1) if total_cnt else 0}%)\n"
         )
         samples = db.query(Student).order_by(Student.predicted_risk_score.desc()).limit(3).all()
         is_aggregate_query = True
 
-    if is_aggregate_query:
-        matches = []
-        for student in samples:
-            emb = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == student.student_id).first()
-            if not emb:
-                summary = create_student_summary(db, student)
-                emb = StudentEmbedding(student_id=student.student_id, summary_text=summary)
-            matches.append((emb, student))
-    else:
-        # Check structured / analytical query intents
+    # G. Filter intent queries without aggregate
+    if not is_aggregate_query and matches is None:
         is_high_risk = any(kw in q_clean for kw in high_risk_keywords)
         is_low_risk = any(kw in q_clean for kw in low_risk_keywords)
         is_low_attendance = any(kw in q_clean for kw in low_attendance_keywords)
@@ -429,6 +602,7 @@ def query_rag_copilot(db: Session, question: str, limit: int = 4):
         is_worst_grades = any(kw in q_clean for kw in worst_grades_keywords)
         is_best_grades = any(kw in q_clean for kw in best_grades_keywords)
 
+        matches_db = None
         if is_high_risk:
             matches_db = db.query(Student).order_by(Student.predicted_risk_score.desc()).limit(query_limit).all()
         elif is_low_risk:
@@ -438,14 +612,11 @@ def query_rag_copilot(db: Session, question: str, limit: int = 4):
         elif is_high_attendance:
             matches_db = db.query(Student).order_by(Student.attendance.desc()).limit(query_limit).all()
         elif is_worst_grades:
-            # Sort by average score ascending (lowest first)
             matches_db = db.query(Student).order_by((Student.math_score + Student.prog_score + Student.db_score + Student.eng_score).asc()).limit(query_limit).all()
         elif is_best_grades:
-            # Sort by average score descending (highest first)
             matches_db = db.query(Student).order_by((Student.math_score + Student.prog_score + Student.db_score + Student.eng_score).desc()).limit(query_limit).all()
-        
-        # If structured intent matched, look up or fallback to embedding summary
-        if is_high_risk or is_low_risk or is_low_attendance or is_high_attendance or is_worst_grades or is_best_grades:
+
+        if matches_db is not None:
             matches = []
             for student in matches_db:
                 emb = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == student.student_id).first()
@@ -453,22 +624,102 @@ def query_rag_copilot(db: Session, question: str, limit: int = 4):
                     summary = create_student_summary(db, student)
                     emb = StudentEmbedding(student_id=student.student_id, summary_text=summary)
                 matches.append((emb, student))
-        else:
-            # 1. Embed query
-            query_vector = generate_embedding(question)
-            
-            # 2. Retrieve top matching student records using pgvector cosine similarity
-            matches = db.query(StudentEmbedding, Student).join(
-                Student, Student.student_id == StudentEmbedding.student_id
-            ).order_by(
-                StudentEmbedding.embedding.cosine_distance(query_vector)
-            ).limit(query_limit).all()
-            
-    if not matches and not is_aggregate_query:
+
+    # H. Subject-specific support intent (e.g. "necesitan apoyo urgente en Matemáticas")
+    if not is_aggregate_query and matches is None:
+        is_support = any(kw in q_clean for kw in ["apoyo", "tutoria", "tutorias", "ayuda", "urgente", "necesita", "necesitan", "reprobado", "reprobados", "reprobando", "bajo", "bajos", "peor", "peores", "critico", "riesgo"])
+        if is_support:
+            matches_db = None
+            if any(w in q_clean for w in ["matematica", "matematicas", "math"]):
+                matches_db = db.query(Student).filter(Student.predicted_risk_score >= 0.40).order_by(Student.math_score.asc(), Student.predicted_risk_score.desc()).limit(query_limit).all()
+                if not matches_db:
+                    matches_db = db.query(Student).order_by(Student.math_score.asc()).limit(query_limit).all()
+            elif any(w in q_clean for w in ["programacion", "prog"]):
+                matches_db = db.query(Student).filter(Student.predicted_risk_score >= 0.40).order_by(Student.prog_score.asc(), Student.predicted_risk_score.desc()).limit(query_limit).all()
+                if not matches_db:
+                    matches_db = db.query(Student).order_by(Student.prog_score.asc()).limit(query_limit).all()
+            elif any(w in q_clean for w in ["base de datos", "bbdd", "database"]):
+                matches_db = db.query(Student).filter(Student.predicted_risk_score >= 0.40).order_by(Student.db_score.asc(), Student.predicted_risk_score.desc()).limit(query_limit).all()
+                if not matches_db:
+                    matches_db = db.query(Student).order_by(Student.db_score.asc()).limit(query_limit).all()
+            elif any(w in q_clean for w in ["ingles", "english"]):
+                matches_db = db.query(Student).filter(Student.predicted_risk_score >= 0.40).order_by(Student.eng_score.asc(), Student.predicted_risk_score.desc()).limit(query_limit).all()
+                if not matches_db:
+                    matches_db = db.query(Student).order_by(Student.eng_score.asc()).limit(query_limit).all()
+
+            if matches_db:
+                matches = []
+                for student in matches_db:
+                    emb = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == student.student_id).first()
+                    if not emb:
+                        summary = create_student_summary(db, student)
+                        emb = StudentEmbedding(student_id=student.student_id, summary_text=summary)
+                    matches.append((emb, student))
+
+    if is_aggregate_query:
+        matches = []
+        for student in samples:
+            emb = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == student.student_id).first()
+            if not emb:
+                summary = create_student_summary(db, student)
+                emb = StudentEmbedding(student_id=student.student_id, summary_text=summary)
+            matches.append((emb, student))
+
+    return matches, is_aggregate_query, agg_context
+
+async def query_rag_copilot(db: Session, question: str, limit: int = 4, history: list = None, selected_model: str = None):
+    """Retrieves matching students and queries the LLM for a context-aware answer asynchronously."""
+    global _LAST_LOADED_LLM_MODEL
+    status = await check_rag_status()
+    target_model = selected_model if (selected_model and selected_model.strip()) else status.get("llm_model")
+    
+    if not target_model:
         return {
-            "answer": "La base de datos de embeddings está vacía. Por favor, sincroniza los datos del RAG primero.",
+            "answer": "Error: No se encontró ningún LLM disponible en tu servidor Ollama local (se necesita Mistral Nemo, Llama3.1 o similar).",
             "sources": []
         }
+
+    # Unload previous model if user switched to a different model
+    if _LAST_LOADED_LLM_MODEL and _LAST_LOADED_LLM_MODEL != target_model:
+        print(f"Descargando modelo anterior '{_LAST_LOADED_LLM_MODEL}' de la memoria para cargar '{target_model}'...")
+        await unload_ollama_model(_LAST_LOADED_LLM_MODEL)
+
+    _LAST_LOADED_LLM_MODEL = target_model
+    
+    # Extract number if present in query, default to limit
+    extracted_nums = [int(n) for n in re.findall(r'\b\d+\b', question)]
+    query_limit = extracted_nums[0] if extracted_nums else limit
+    query_limit = max(1, min(query_limit, 20))
+
+    # Try structured intent routing first
+    matches, is_aggregate_query, agg_context = _try_structured_intent_routing(db, question, query_limit)
+
+    # If no structured intent matched, perform vector search using query embedding
+    if matches is None:
+        query_vector = await generate_embedding(question, is_query=True)
+        matches = db.query(StudentEmbedding, Student).join(
+            Student, Student.student_id == StudentEmbedding.student_id
+        ).order_by(
+            StudentEmbedding.embedding.cosine_distance(query_vector)
+        ).limit(query_limit).all()
+            
+    if not matches and not is_aggregate_query:
+        # Verificar si la base de datos de embeddings realmente está vacía
+        try:
+            is_empty = db.query(StudentEmbedding).count() == 0
+        except Exception:
+            is_empty = True
+            
+        if is_empty:
+            return {
+                "answer": "La base de datos de embeddings está vacía. Por favor, sincroniza los datos del RAG primero.",
+                "sources": []
+            }
+        else:
+            return {
+                "answer": "No se encontraron estudiantes en la base de datos que coincidan con la búsqueda.",
+                "sources": []
+            }
         
     # 3. Construct prompt context
     context_chunks = []
@@ -492,9 +743,19 @@ def query_rag_copilot(db: Session, question: str, limit: int = 4):
     system_prompt = (
         "Eres el Asistente IA de Outer Heaven StudentBase, un sistema avanzado de retención estudiantil.\n"
         "Tu misión es responder preguntas sobre el rendimiento, asistencia y riesgo de deserción de los estudiantes "
-        "basándote ÚNICAMENTE en la información provista en el contexto.\n"
-        "Sé preciso, objetivo, analítico y estructura tus respuestas de manera profesional.\n"
-        "Si no tienes información suficiente para responder, dilo honestamente."
+        "basándote en la información provista en el contexto.\n"
+        "REGLA DE EXHAUSTIVIDAD: Debes analizar e incluir a TODOS los estudiantes provistos en el contexto que cumplan "
+        "con el criterio de la pregunta del usuario. Si los estudiantes provistos cumplen con la condición consultada, "
+        "DEBES presentar y resumir a ABSOLUTAMENTE TODOS ELLOS sin omitir a ninguno.\n"
+        "REGLA DE CONCISIÓN: Presenta un perfil muy resumido de cada alumno. Solo menciona los datos más críticos: "
+        "RUT, Email, Riesgo, Asistencia y un breve resumen de sus calificaciones. Evita repetir largas observaciones estáticas del sistema.\n"
+        "REGLA DE FORMATO ESTÉTICO (MARKDOWN):\n"
+        "- Utiliza numeración secuencial (1., 2., 3.) para los títulos de cada estudiante (ej. '1. Nombre del Alumno:').\n"
+        "- Usa viñetas guión ('- ') alineadas a la izquierda para los detalles. NO agregues espacios de sangría excesivos antes de las viñetas.\n"
+        "- Separa cada estudiante con un espacio en blanco (salto de línea duplo) para que se renderice como bloques independientes elegantes.\n"
+        "- En el párrafo de conclusión final, asegúrate de mencionar la cantidad EXACTA de estudiantes que enumeraste explícitamente en tu lista (ej. si enumeraste a 5 estudiantes, concluye refiriéndote a esos 5 estudiantes).\n"
+        "Sé preciso, objetivo, analítico y profesional.\n"
+        "Si realmente no hay información en el contexto sobre los estudiantes consultados, dilo honestamente."
     )
     
     user_prompt = (
@@ -505,60 +766,74 @@ def query_rag_copilot(db: Session, question: str, limit: int = 4):
     
     # 4. Generate answer from LLM
     try:
-        req_data = json.dumps({
-            "model": status["llm_model"],
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            "stream": False
-        }).encode('utf-8')
+        messages_for_llm = [{"role": "system", "content": system_prompt}]
+        if history:
+            for msg in history:
+                messages_for_llm.append({"role": msg["role"], "content": msg["content"]})
+        messages_for_llm.append({"role": "user", "content": user_prompt})
         
-        req = urllib.request.Request(
-            f"{OLLAMA_URL}/api/chat",
-            data=req_data,
-            headers={"Content-Type": "application/json"}
-        )
-        
-        with urllib.request.urlopen(req, timeout=60) as response:
-            result = json.loads(response.read().decode('utf-8'))
-            answer = result.get("message", {}).get("content", "No se generó respuesta.")
-            
-            return {
-                "answer": answer,
-                "sources": sources,
-                "show_sources": not is_aggregate_query,
-                "model_used": status["llm_model"]
-            }
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                f"{get_ollama_url()}/api/chat",
+                json={
+                    "model": target_model,
+                    "messages": messages_for_llm,
+                    "stream": False,
+                    "options": {
+                        "num_ctx": 8192
+                    }
+                },
+                timeout=60.0
+            )
+            if response.status_code == 200:
+                result = response.json()
+                answer = result.get("message", {}).get("content", "No se generó respuesta.")
+                
+                return {
+                    "answer": answer,
+                    "sources": sources,
+                    "show_sources": True,
+                    "model_used": target_model
+                }
             
     except Exception as e:
         print(f"Error querying LLM: {e}")
         # Fallback to /api/generate
         try:
-            req_data = json.dumps({
-                "model": status["llm_model"],
-                "system": system_prompt,
-                "prompt": user_prompt,
-                "stream": False
-            }).encode('utf-8')
+            history_text = ""
+            if history:
+                for msg in history:
+                    role_name = "Usuario" if msg["role"] == "user" else "Asistente"
+                    history_text += f"{role_name}: {msg['content']}\n\n"
             
-            req = urllib.request.Request(
-                f"{OLLAMA_URL}/api/generate",
-                data=req_data,
-                headers={"Content-Type": "application/json"}
-            )
-            with urllib.request.urlopen(req, timeout=60) as response:
-                result = json.loads(response.read().decode('utf-8'))
-                answer = result.get("response", "No se generó respuesta.")
-                return {
-                    "answer": answer,
-                    "sources": sources,
-                    "show_sources": not is_aggregate_query,
-                    "model_used": status["llm_model"]
-                }
+            full_prompt = history_text + user_prompt
+            
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{get_ollama_url()}/api/generate",
+                    json={
+                        "model": target_model,
+                        "system": system_prompt,
+                        "prompt": full_prompt,
+                        "stream": False,
+                        "options": {
+                            "num_ctx": 8192
+                        }
+                    },
+                    timeout=60.0
+                )
+                if response.status_code == 200:
+                    result = response.json()
+                    answer = result.get("response", "No se generó respuesta.")
+                    return {
+                        "answer": answer,
+                        "sources": sources,
+                        "show_sources": True,
+                        "model_used": target_model
+                    }
         except Exception as inner_e:
             return {
                 "answer": f"Error al generar respuesta desde Ollama: {inner_e}",
                 "sources": sources,
-                "show_sources": not is_aggregate_query
+                "show_sources": True
             }

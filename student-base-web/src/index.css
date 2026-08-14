@@ -3,13 +3,47 @@
   line-height: 1.5;
   font-weight: 400;
   
-  /* Paleta Corporativa */
-  --bg-color: #f0f2f5;       /* Gris muy suave de fondo */
-  --card-bg: #ffffff;        /* Blanco puro para tarjetas */
-  --text-primary: #1a1a1a;   /* Casi negro */
-  --text-secondary: #65676b; /* Gris texto */
-  --primary-blue: #007bff;   /* Azul estándar */
-  --border-color: #ddd;
+  /* Modo Claro */
+  --bg-color: #f0f2f5;
+  --card-bg: #ffffff;
+  --header-bg: #ffffff;
+  --sidebar-bg: #ffffff;
+  --hover-bg: #f8f9fa;
+  --selected-bg: #e8f0fe;
+  --text-primary: #1a1a1a;
+  --text-secondary: #65676b;
+  --text-muted: #868e96;
+  --primary-blue: #007bff;
+  --border-color: #dee2e6;
+  --chat-bg: #fdfdfd;
+  --chat-header-bg: #f8f9fa;
+  --chat-msg-assistant-bg: #f1f3f5;
+  --chat-msg-assistant-text: #212529;
+  --badge-bg: #f8f9fa;
+  --input-bg: #ffffff;
+  --input-border: #ced4da;
+}
+
+[data-theme="dark"] {
+  /* Modo Oscuro */
+  --bg-color: #0f172a;           /* Slate 900 */
+  --card-bg: #1e293b;          /* Slate 800 */
+  --header-bg: #1e293b;
+  --sidebar-bg: #1e293b;
+  --hover-bg: #334155;         /* Slate 700 */
+  --selected-bg: #1e3a8a;      /* Dark Blue */
+  --text-primary: #f8fafc;     /* Slate 50 */
+  --text-secondary: #94a3b8;   /* Slate 400 */
+  --text-muted: #64748b;       /* Slate 500 */
+  --primary-blue: #3b82f6;     /* Bright Blue */
+  --border-color: #334155;     /* Slate 700 */
+  --chat-bg: #0f172a;
+  --chat-header-bg: #1e293b;
+  --chat-msg-assistant-bg: #334155;
+  --chat-msg-assistant-text: #f8fafc;
+  --badge-bg: #334155;
+  --input-bg: #0f172a;
+  --input-border: #475569;
 }
 
 body {
@@ -17,6 +51,7 @@ body {
   background-color: var(--bg-color);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
+  transition: background-color 0.3s ease, color 0.3s ease;
 }
 
 h1, h2, h3 {

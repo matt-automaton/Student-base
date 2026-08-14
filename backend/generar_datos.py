@@ -1,10 +1,11 @@
+from datetime import date, timedelta
 import os
 import random
-from datetime import date, timedelta
-import pandas as pd
+
 from faker import Faker
-from sqlalchemy import create_engine, text
 import joblib
+import pandas as pd
+from sqlalchemy import create_engine, text
 
 fake = Faker('es_CL')
 Faker.seed(0)

@@ -4,8 +4,10 @@ pydantic
 sqlalchemy
 psycopg2-binary
 pandas
+openpyxl
 scikit-learn
 joblib
 faker
 python-multipart
 pgvector
+httpx
