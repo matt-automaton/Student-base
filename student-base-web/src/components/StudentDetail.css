@@ -12,18 +12,18 @@
   justify-content: space-between;
   align-items: flex-start;
   margin-bottom: 30px;
-  border-bottom: 1px solid #eee;
+  border-bottom: 1px solid var(--border-color);
   padding-bottom: 20px;
 }
 
 .detail-header-info h1 {
   font-size: 2rem;
-  color: #333;
+  color: var(--text-primary);
   margin: 0 0 5px 0;
 }
 
 .detail-header-info p {
-  color: #666;
+  color: var(--text-secondary);
   margin: 5px 0;
   font-size: 0.95rem;
 }
@@ -49,11 +49,11 @@
 .risk-percentage-label {
   margin-top: 10px;
   font-size: 0.9rem;
-  color: #666;
+  color: var(--text-secondary);
 }
 
 .risk-percentage-label strong {
-  color: #333;
+  color: var(--text-primary);
   font-size: 1rem;
 }
 
@@ -72,13 +72,13 @@
 .student-avatar-container {
   width: 130px;
   height: 130px;
-  background: #f8f9fa;
+  background: var(--badge-bg);
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   margin: 0 auto;
-  border: 1px solid #dee2e6;
+  border: 1px solid var(--border-color);
   transition: transform 0.3s ease;
   box-shadow: inset 0 2px 4px rgba(0,0,0,0.02);
 }
@@ -93,15 +93,15 @@
 }
 
 .profile-card {
-  background: #f8f9fa;
+  background: var(--badge-bg);
   padding: 20px;
   border-radius: 10px;
-  border: 1px solid #f0f0f0;
+  border: 1px solid var(--border-color);
 }
 
 .profile-card-title {
   font-size: 0.8rem;
-  color: #6c757d;
+  color: var(--text-muted);
   margin-bottom: 8px;
   letter-spacing: 0.8px;
   font-weight: 700;
@@ -110,12 +110,12 @@
 .profile-card-level {
   font-size: 1.6rem;
   font-weight: 700;
-  color: #333;
+  color: var(--text-primary);
 }
 
 .profile-card-score {
   font-size: 0.85rem;
-  color: #666;
+  color: var(--text-secondary);
   margin-top: 6px;
 }
 
@@ -128,17 +128,17 @@
 .detail-col-academic h3 {
   font-size: 1.1rem;
   margin-bottom: 20px;
-  color: #333;
+  color: var(--text-primary);
   font-weight: 600;
 }
 
 .grades-card {
   display: flex;
   justify-content: space-around;
-  background: #fff;
+  background: var(--card-bg);
   padding: 24px;
   border-radius: 12px;
-  border: 1px solid #f0f0f0;
+  border: 1px solid var(--border-color);
   box-shadow: 0 4px 6px rgba(0,0,0,0.02);
 }
 
@@ -149,11 +149,10 @@
 .observations-section h3 {
   font-size: 1rem;
   margin-bottom: 12px;
-  color: #333;
+  color: var(--text-primary);
 }
 
 .observation-box {
-  color: #333;
   line-height: 1.6;
   padding: 16px 20px;
   border-radius: 8px;
@@ -162,12 +161,57 @@
 }
 
 .observation-box-normal {
-  background: #e8f0fe;
-  border-left: 4px solid #007bff;
+  background: var(--selected-bg);
+  border-left: 4px solid var(--primary-blue);
+  color: var(--text-primary);
 }
 
 .observation-box-risk {
-  background: #fde8eb;
+  background: rgba(220, 53, 69, 0.15);
   border-left: 4px solid #dc3545;
-  color: #842029;
+  color: var(--text-primary);
 }
+
+.detail-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 15px;
+}
+
+.btn-detail-edit,
+.btn-detail-delete {
+  padding: 8px 12px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.2s ease;
+}
+
+.btn-detail-edit {
+  background-color: var(--badge-bg);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+.btn-detail-edit:hover {
+  background-color: var(--selected-bg);
+  border-color: var(--primary-blue);
+  color: var(--primary-blue);
+}
+
+.btn-detail-delete {
+  background-color: rgba(220, 53, 69, 0.1);
+  border: 1px solid rgba(220, 53, 69, 0.2);
+  color: #dc3545;
+}
+
+.btn-detail-delete:hover {
+  background-color: #dc3545;
+  color: white;
+  border-color: #dc3545;
+}
+

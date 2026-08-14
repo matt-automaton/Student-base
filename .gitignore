@@ -4,6 +4,11 @@ venv/
 ENV/
 env/
 backend/.venv/
+linux
+linux/
+.linux
+.linux/
+.env
 
 # Node modules & frontend builds
 node_modules/
@@ -57,3 +62,7 @@ lerna-debug.log*
 # Re-ignore subdirectories that are IDE-specific or should not be tracked
 .vscode/
 .idea/
+linux/
+.linux/
+.venv/
+backend/.venv/

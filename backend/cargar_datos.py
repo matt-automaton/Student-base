@@ -15,6 +15,7 @@ def nuclear_reconstruction():
     
     sql_schema = """
     CREATE EXTENSION IF NOT EXISTS vector;
+    CREATE EXTENSION IF NOT EXISTS unaccent;
 
     DROP TABLE IF EXISTS daily_activity_logs;
     DROP TABLE IF EXISTS academic_history;

@@ -1,5 +1,5 @@
 // src/services/api.js
-const API_URL = "http://127.0.0.1:8000";
+const API_URL = import.meta.env.VITE_API_URL || "";
 
 // Datos Falsos para desarrollo en la pega
 // src/services/api.js
@@ -110,20 +110,113 @@ export const syncRagEmbeddings = async () => {
   }
 };
 
-export const queryRag = async (question) => {
+export const queryRag = async (question, history = [], model = null) => {
   try {
     const response = await fetch(`${API_URL}/rag/query`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
       },
-      body: jsonRequestHelper({ question })
+      body: jsonRequestHelper({ question, history, model })
     });
     if (!response.ok) throw new Error("Error querying RAG");
     return await response.json();
   } catch (error) {
     console.error("Error en consulta RAG:", error);
     throw error;
+  }
+};
+
+export const unloadRagModel = async (model = null) => {
+  try {
+    const response = await fetch(`${API_URL}/rag/unload-model`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: jsonRequestHelper({ model })
+    });
+    if (!response.ok) throw new Error("Error unloading model");
+    return await response.json();
+  } catch (error) {
+    console.error("Error liberando modelo RAG:", error);
+  }
+};
+
+export const createStudent = async (studentData) => {
+  try {
+    const response = await fetch(`${API_URL}/students`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(studentData)
+    });
+    if (!response.ok) {
+      const errData = await response.json();
+      throw new Error(errData.detail || "Error al crear el estudiante");
+    }
+    return await response.json();
+  } catch (error) {
+    console.error("Error en createStudent:", error);
+    throw error;
+  }
+};
+
+export const updateStudent = async (studentId, studentData) => {
+  try {
+    const response = await fetch(`${API_URL}/students/${studentId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(studentData)
+    });
+    if (!response.ok) {
+      const errData = await response.json();
+      throw new Error(errData.detail || "Error al actualizar el estudiante");
+    }
+    return await response.json();
+  } catch (error) {
+    console.error("Error en updateStudent:", error);
+    throw error;
+  }
+};
+
+export const deleteStudent = async (studentId) => {
+  try {
+    const response = await fetch(`${API_URL}/students/${studentId}`, {
+      method: 'DELETE'
+    });
+    if (!response.ok) {
+      const errData = await response.json();
+      throw new Error(errData.detail || "Error al eliminar el estudiante");
+    }
+    return await response.json();
+  } catch (error) {
+    console.error("Error en deleteStudent:", error);
+    throw error;
+  }
+};
+
+export const getDashboardStats = async () => {
+  if (USE_MOCK) {
+    return {
+      total_students: 3,
+      risk_distribution: { critical: 0, high: 2, medium: 1, low: 0 },
+      averages: { risk: 0.33, attendance: 64.3, entry_score: 580.7 },
+      subjects: { math: 61.6, prog: 86.6, db: 70.0, eng: 80.0 },
+      attendance_by_risk: { critical: 0.0, high: 47.5, medium: 75.0, low: 0.0 }
+    };
+  } else {
+    try {
+      const response = await fetch(`${API_URL}/admin/dashboard-stats`);
+      if (!response.ok) throw new Error("Error fetching dashboard stats");
+      return await response.json();
+    } catch (error) {
+      console.error("Error al obtener estadísticas del dashboard:", error);
+      throw error;
+    }
   }
 };
 

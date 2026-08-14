@@ -2,7 +2,7 @@ import React from 'react';
 import StatBar from './StatBar';
 import './StudentDetail.css';
 
-const StudentDetail = ({ student }) => {
+const StudentDetail = ({ student, onEdit, onDelete }) => {
   if (!student) return <div className="detail-placeholder">Seleccione un alumno de la lista</div>;
 
   // Color del semáforo para el encabezado
@@ -27,6 +27,15 @@ const StudentDetail = ({ student }) => {
             </span>
             <div className="risk-percentage-label">
                 Probabilidad de Deserción: <strong>{Math.round(student.predicted_risk_score * 100)}%</strong>
+            </div>
+            
+            <div className="detail-actions">
+                <button className="btn-detail-edit" onClick={() => onEdit(student)}>
+                    ✏️ Editar Perfil
+                </button>
+                <button className="btn-detail-delete" onClick={() => onDelete(student.student_id)}>
+                    🗑️ Dar de Baja
+                </button>
             </div>
         </div>
       </div>

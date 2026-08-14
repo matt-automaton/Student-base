@@ -1,16 +1,32 @@
-from fastapi import FastAPI, HTTPException, Depends, UploadFile, File
+from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, BackgroundTasks, Query
 from sqlalchemy import text
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from database import engine, SessionLocal
 import models
 from models import Student
-from schemas import StudentCreate, StudentUpdate
+from schemas import (
+    StudentCreate, StudentUpdate, StudentResponseSchema,
+    DashboardStatsResponse, RagQueryRequest, RagSyncRequest, UnloadModelRequest
+)
 import pandas as pd
 import io
 import joblib
-from pydantic import BaseModel
+from typing import List, Optional
 import rag_service
+
+# Helper for background tasks
+async def background_sync_rag_embeddings():
+    """Background task to synchronize vector embeddings for new or updated students without blocking HTTP responses."""
+    db = SessionLocal()
+    try:
+        print("🚀 [BackgroundTasks] Iniciando sincronización de embeddings RAG en segundo plano...")
+        synced = await rag_service.sync_embeddings(db, force_reembed=False)
+        print(f"✅ [BackgroundTasks] Sincronización completada: {synced} embeddings procesados.")
+    except Exception as e:
+        print(f"❌ [BackgroundTasks] Error sincronizando embeddings: {e}")
+    finally:
+        db.close()
 
 # 1. CONFIGURACIÓN
 app = FastAPI(title="Student Base API", version="1.0.0")
@@ -58,15 +74,10 @@ def predict_student_risk(student_data):
     
     return round(float(prediction_proba), 2)
 
-# Habilitar CORS
-origins = [
-    "http://localhost:5173",  # La dirección de tu Frontend Vite
-    "http://127.0.0.1:5173",  # Por si acaso
-]
-
+# Habilitar CORS para desarrollo local y remoto
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -74,6 +85,14 @@ app.add_middleware(
 
 # Tables creation
 models.Base.metadata.create_all(bind=engine)
+
+# Attempt to enable PostgreSQL unaccent extension safely
+try:
+    with engine.connect() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS unaccent;"))
+        conn.commit()
+except Exception as _e:
+    print(f"⚠️ Note: Could not enable 'unaccent' extension automatically (may require DB superuser): {_e}")
 
 # --- LÓGICA DE NEGOCIO (EL CEREBRO) ---
 def calculate_onboarding_risk(entry_score: int, socioeconomic_level: str) -> float:
@@ -105,10 +124,28 @@ def calculate_onboarding_risk(entry_score: int, socioeconomic_level: str) -> flo
 def read_root():
     return {"status": "Online", "system": "Outer Heaven Student Base", "message": "Bienvenido, Boss."}
 
-@app.get("/students")
-def get_students(db: Session = Depends(get_db)):
+@app.get("/students", response_model=List[StudentResponseSchema])
+def get_students(
+    limit: Optional[int] = Query(None, description="Número máximo de registros a retornar"),
+    offset: Optional[int] = Query(0, description="Número de registros a omitir"),
+    search: Optional[str] = Query(None, description="Búsqueda por nombre, apellido o RUT"),
+    db: Session = Depends(get_db)
+):
     try:
-        students = db.query(Student).all()
+        query = db.query(Student)
+        if search:
+            clean_s = search.strip()
+            query = query.filter(
+                (Student.first_name.ilike(f"%{clean_s}%")) |
+                (Student.last_name.ilike(f"%{clean_s}%")) |
+                (Student.student_id.ilike(f"%{clean_s}%"))
+            )
+        if offset and offset > 0:
+            query = query.offset(offset)
+        if limit and limit > 0:
+            query = query.limit(limit)
+        
+        students = query.all()
         results = []
         for s in students:
             results.append({
@@ -127,10 +164,7 @@ def get_students(db: Session = Depends(get_db)):
                     "attendance": float(s.attendance) if s.attendance is not None else 0.0
                 }
             })
-        
-        import json
-        from fastapi import Response
-        return Response(content=json.dumps(results), media_type="application/json")
+        return results
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -155,9 +189,111 @@ def get_risk_map(db: Session = Depends(get_db)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.get("/admin/dashboard-stats", response_model=DashboardStatsResponse)
+def get_dashboard_stats(db: Session = Depends(get_db)):
+    """Generates consolidated metrics and distributions for the analytical dashboard."""
+    try:
+        students = db.query(Student).all()
+        total_students = len(students)
+        if total_students == 0:
+            return {
+                "total_students": 0,
+                "risk_distribution": {"critical": 0, "high": 0, "medium": 0, "low": 0},
+                "averages": {"risk": 0.0, "attendance": 0.0, "entry_score": 0.0},
+                "subjects": {"math": 0.0, "prog": 0.0, "db": 0.0, "eng": 0.0},
+                "attendance_by_risk": {"critical": 0.0, "high": 0.0, "medium": 0.0, "low": 0.0}
+            }
+        
+        critical_count = 0
+        high_count = 0
+        medium_count = 0
+        low_count = 0
+        
+        sum_risk = 0.0
+        sum_attendance = 0.0
+        sum_entry = 0.0
+        
+        sum_math = 0.0
+        sum_prog = 0.0
+        sum_db = 0.0
+        sum_eng = 0.0
+        
+        attendance_by_risk_sums = {"critical": 0.0, "high": 0.0, "medium": 0.0, "low": 0.0}
+        attendance_by_risk_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+        
+        for s in students:
+            risk = float(s.predicted_risk_score) if s.predicted_risk_score is not None else 0.0
+            sum_risk += risk
+            
+            # Risk tiers
+            if risk >= 0.70:
+                tier = "critical"
+                critical_count += 1
+            elif risk >= 0.40:
+                tier = "high"
+                high_count += 1
+            elif risk >= 0.15:
+                tier = "medium"
+                medium_count += 1
+            else:
+                tier = "low"
+                low_count += 1
+                
+            att = float(s.attendance) if s.attendance is not None else 0.0
+            sum_attendance += att
+            
+            attendance_by_risk_sums[tier] += att
+            attendance_by_risk_counts[tier] += 1
+            
+            sum_entry += float(s.entry_score) if s.entry_score is not None else 0.0
+            
+            sum_math += float(s.math_score) if s.math_score is not None else 0.0
+            sum_prog += float(s.prog_score) if s.prog_score is not None else 0.0
+            sum_db += float(s.db_score) if s.db_score is not None else 0.0
+            sum_eng += float(s.eng_score) if s.eng_score is not None else 0.0
+            
+        # Calculate averages
+        avg_risk = round(sum_risk / total_students, 2)
+        avg_attendance = round(sum_attendance / total_students, 2)
+        avg_entry = round(sum_entry / total_students, 1)
+        
+        avg_math = round(sum_math / total_students, 1)
+        avg_prog = round(sum_prog / total_students, 1)
+        avg_db = round(sum_db / total_students, 1)
+        avg_eng = round(sum_eng / total_students, 1)
+        
+        attendance_by_risk = {}
+        for tier in ["critical", "high", "medium", "low"]:
+            cnt = attendance_by_risk_counts[tier]
+            attendance_by_risk[tier] = round(attendance_by_risk_sums[tier] / cnt, 1) if cnt > 0 else 0.0
+            
+        return {
+            "total_students": total_students,
+            "risk_distribution": {
+                "critical": critical_count,
+                "high": high_count,
+                "medium": medium_count,
+                "low": low_count
+            },
+            "averages": {
+                "risk": avg_risk,
+                "attendance": avg_attendance,
+                "entry_score": avg_entry
+            },
+            "subjects": {
+                "math": avg_math,
+                "prog": avg_prog,
+                "db": avg_db,
+                "eng": avg_eng
+            },
+            "attendance_by_risk": attendance_by_risk
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.post("/students")
-def create_student(student: StudentCreate, db: Session = Depends(get_db)):
-    """Registra un nuevo estudiante (soldado)."""
+async def create_student(student: StudentCreate, db: Session = Depends(get_db)):
+    """Registra un nuevo estudiante (soldado) de forma asíncrona."""
     # Verificar si ya existe
     existing = db.query(Student).filter(Student.student_id == student.student_id).first()
     if existing:
@@ -189,12 +325,19 @@ def create_student(student: StudentCreate, db: Session = Depends(get_db)):
         db.add(db_student)
         db.commit()
         db.refresh(db_student)
+        
+        # Sincronizar automáticamente el embedding RAG del estudiante recién creado
+        try:
+            await rag_service.upsert_student_embedding(db, db_student)
+        except Exception as emb_e:
+            print(f"⚠️ No se pudo inicializar el embedding RAG inmediatamente: {emb_e}")
+            
         return {"message": "Soldado inscrito exitosamente", "student": student}
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
 
-@app.get("/students/{student_id}")
+@app.get("/students/{student_id}", response_model=StudentResponseSchema)
 def read_student(student_id: str, db: Session = Depends(get_db)):
     """Busca un soldado específico por su ID."""
     student = db.query(Student).filter(Student.student_id == student_id).first()
@@ -238,8 +381,8 @@ def delete_student(student_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.put("/students/{student_id}")
-def update_student(student_id: str, student_update: StudentUpdate, db: Session = Depends(get_db)):
-    """Actualiza la información de un soldado."""
+async def update_student(student_id: str, student_update: StudentUpdate, db: Session = Depends(get_db)):
+    """Actualiza la información de un soldado de forma asíncrona."""
     student = db.query(Student).filter(Student.student_id == student_id).first()
     if not student:
         raise HTTPException(status_code=404, detail="Soldado no encontrado")
@@ -275,6 +418,13 @@ def update_student(student_id: str, student_update: StudentUpdate, db: Session =
             student.predicted_risk_score = calculate_onboarding_risk(student.entry_score, student.socioeconomic_level)
         
         db.commit()
+
+        # Sincronizar automáticamente el embedding RAG del estudiante actualizado
+        try:
+            await rag_service.upsert_student_embedding(db, student)
+        except Exception as emb_e:
+            print(f"⚠️ No se pudo actualizar el embedding RAG inmediatamente: {emb_e}")
+
         return {"message": "Datos actualizados", "student_id": student_id}
     except Exception as e:
         db.rollback()
@@ -308,10 +458,14 @@ def recalculate_all_risks(db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/upload-students")
-async def upload_students(file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def upload_students(
+    file: UploadFile = File(...), 
+    background_tasks: BackgroundTasks = BackgroundTasks(),
+    db: Session = Depends(get_db)
+):
     """
     Recibe un Excel, lo lee con Pandas y carga los alumnos masivamente.
-    Si el alumno ya existe, lo omite.
+    Sincroniza los embeddings en segundo plano si se insertan nuevos registros.
     """
     try:
         contents = await file.read()
@@ -355,9 +509,15 @@ async def upload_students(file: UploadFile = File(...), db: Session = Depends(ge
                 errors.append(f"Error en fila {index}: {str(e)}")
 
         db.commit()
+
+        # Disparar vectorización en background para los nuevos alumnos
+        if count_inserted > 0:
+            background_tasks.add_task(background_sync_rag_embeddings)
+
         return {
-            "message": f"Proceso terminado. Insertados: {count_inserted}",
-            "errors": errors
+            "message": f"Proceso terminado. Insertados: {count_inserted}. Sincronización de embeddings iniciada en segundo plano.",
+            "errors": errors,
+            "count_inserted": count_inserted
         }
     except Exception as e:
         db.rollback()
@@ -366,15 +526,11 @@ async def upload_students(file: UploadFile = File(...), db: Session = Depends(ge
 
 # --- RAG ENDPOINTS ---
 
-class RagQueryRequest(BaseModel):
-    question: str
-    limit: int = 4
-
 @app.get("/rag/status")
-def get_rag_status(db: Session = Depends(get_db)):
-    """Checks the local Ollama RAG integration status."""
+async def get_rag_status(db: Session = Depends(get_db)):
+    """Checks the local Ollama RAG integration status asynchronously."""
     try:
-        status = rag_service.check_rag_status()
+        status = await rag_service.check_rag_status()
         # Count total embeddings cached in database
         try:
             cached_count = db.query(models.StudentEmbedding).count()
@@ -386,21 +542,32 @@ def get_rag_status(db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/rag/sync")
-def sync_rag_embeddings(db: Session = Depends(get_db)):
-    """Syncs/generates local text embeddings in database for all students."""
+async def sync_rag_embeddings(payload: Optional[RagSyncRequest] = None, force: Optional[bool] = None, db: Session = Depends(get_db)):
+    """Syncs/generates local text embeddings in database for all students asynchronously."""
     try:
-        synced = rag_service.sync_embeddings(db)
-        return {"message": "Sincronización de embeddings completada", "synced_count": synced}
+        should_force = (payload and payload.force_reembed) or (force is True)
+        synced = await rag_service.sync_embeddings(db, force_reembed=should_force)
+        return {"message": "Sincronización de embeddings completada", "synced_count": synced, "force_reembed": should_force}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/rag/query")
-def query_rag(payload: RagQueryRequest, db: Session = Depends(get_db)):
-    """Queries the local vector database and LLM to answer retention questions."""
+async def query_rag(payload: RagQueryRequest, db: Session = Depends(get_db)):
+    """Queries the local vector database and LLM to answer retention questions asynchronously."""
     if not payload.question.strip():
         raise HTTPException(status_code=400, detail="La pregunta no puede estar vacía.")
     try:
-        result = rag_service.query_rag_copilot(db, payload.question, payload.limit)
+        history_list = [h.dict() for h in payload.history] if payload.history else None
+        result = await rag_service.query_rag_copilot(db, payload.question, payload.limit, history_list, selected_model=payload.model)
         return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/rag/unload-model")
+async def unload_rag_model(payload: UnloadModelRequest):
+    """Unloads a model from Ollama memory (RAM/VRAM) asynchronously."""
+    try:
+        success = await rag_service.unload_ollama_model(payload.model)
+        return {"message": f"Modelo {payload.model or 'anterior'} liberado de memoria.", "success": success}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

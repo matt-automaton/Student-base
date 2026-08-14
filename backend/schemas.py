@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, List, Dict, Any
 
 
 class StudentCreate(BaseModel):
@@ -28,3 +28,79 @@ class StudentUpdate(BaseModel):
 	eng_score: Optional[int] = None
 	attendance: Optional[int] = None
 
+
+class StudentStatsSchema(BaseModel):
+	math: float = 0.0
+	prog: float = 0.0
+	db: float = 0.0
+	eng: float = 0.0
+	attendance: float = 0.0
+
+
+class StudentResponseSchema(BaseModel):
+	student_id: str
+	first_name: str
+	last_name: str
+	email: str
+	socioeconomic_level: str
+	entry_score: int
+	predicted_risk_score: float = 0.0
+	stats: StudentStatsSchema
+
+	class Config:
+		from_attributes = True
+
+
+class RiskDistributionSchema(BaseModel):
+	critical: int = 0
+	high: int = 0
+	medium: int = 0
+	low: int = 0
+
+
+class DashboardAveragesSchema(BaseModel):
+	risk: float = 0.0
+	attendance: float = 0.0
+	entry_score: float = 0.0
+
+
+class DashboardSubjectsSchema(BaseModel):
+	math: float = 0.0
+	prog: float = 0.0
+	db: float = 0.0
+	eng: float = 0.0
+
+
+class DashboardAttendanceByRiskSchema(BaseModel):
+	critical: float = 0.0
+	high: float = 0.0
+	medium: float = 0.0
+	low: float = 0.0
+
+
+class DashboardStatsResponse(BaseModel):
+	total_students: int
+	risk_distribution: RiskDistributionSchema
+	averages: DashboardAveragesSchema
+	subjects: DashboardSubjectsSchema
+	attendance_by_risk: DashboardAttendanceByRiskSchema
+
+
+class Message(BaseModel):
+	role: str
+	content: str
+
+
+class RagQueryRequest(BaseModel):
+	question: str
+	limit: int = 4
+	history: Optional[List[Message]] = None
+	model: Optional[str] = None
+
+
+class RagSyncRequest(BaseModel):
+	force_reembed: Optional[bool] = False
+
+
+class UnloadModelRequest(BaseModel):
+	model: Optional[str] = None
