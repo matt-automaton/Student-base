@@ -38,6 +38,15 @@ async def background_sync_rag_embeddings():
 # 1. CONFIGURACIÓN
 app = FastAPI(title="Student Base API", version="1.0.0")
 
+# Configuración de CORS para permitir solicitudes desde el frontend en Azure, Cloudflare Tunnels y desarrollo local
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Permite cualquier origen (Azure Static Web Apps, localhost, etc.)
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 try:
     model = joblib.load("student_risk_model.pkl")
     print("Cerebro de IA (Random Forest) cargado exitosamente.")
