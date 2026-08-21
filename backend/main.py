@@ -229,7 +229,7 @@ def get_risk_map(db: Session = Depends(get_db)):
         if rows:
             return rows
     except Exception:
-        pass
+        db.rollback()
 
     # Fallback to computing metrics directly from the students table
     try:
