@@ -1,10 +1,12 @@
 import io
+import os
 from typing import List, Optional
 
 import joblib
 import pandas as pd
 from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -35,14 +37,30 @@ async def background_sync_rag_embeddings():
     finally:
         db.close()
 
+async def background_upsert_student_embedding(student_id: str):
+    """Background task to synchronize embedding for a single student."""
+    db = SessionLocal()
+    try:
+        student = db.query(Student).filter(Student.student_id == student_id).first()
+        if student:
+            await rag_service.upsert_student_embedding(db, student)
+    except Exception as e:
+        print(f"⚠️ [BackgroundTasks] Error sincronizando embedding para estudiante {student_id}: {e}")
+    finally:
+        db.close()
+
 # 1. CONFIGURACIÓN
 app = FastAPI(title="Student Base API", version="1.0.0")
 
-# Configuración de CORS para permitir solicitudes desde el frontend en Azure, Cloudflare Tunnels y desarrollo local
+# Configuración de CORS parametrizable
+allowed_origins_raw = os.getenv("ALLOWED_ORIGINS", "*")
+allowed_origins = [o.strip() for o in allowed_origins_raw.split(",") if o.strip()]
+is_wildcard = allowed_origins == ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Permite cualquier origen (Azure Static Web Apps, localhost, etc.)
-    allow_credentials=True,
+    allow_origins=allowed_origins if not is_wildcard else ["*"],
+    allow_credentials=not is_wildcard,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -90,15 +108,6 @@ def predict_student_risk(student_data):
     
     return round(float(prediction_proba), 2)
 
-# Habilitar CORS para desarrollo local y remoto
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 # Tables creation
 try:
     with engine.connect() as conn:
@@ -108,6 +117,14 @@ except Exception as e:
     print(f"Warning: Could not create pgvector extension: {e}")
 
 models.Base.metadata.create_all(bind=engine)
+
+# Create HNSW index on embeddings for fast cosine similarity search
+try:
+    with engine.connect() as conn:
+        conn.execute(text("CREATE INDEX IF NOT EXISTS student_embeddings_hnsw_idx ON student_embeddings USING hnsw (embedding vector_cosine_ops);"))
+        conn.commit()
+except Exception as e:
+    print(f"Note: HNSW index creation skipped or already present: {e}")
 
 # Attempt to enable PostgreSQL unaccent extension safely
 try:
@@ -208,7 +225,26 @@ def get_risk_map(db: Session = Depends(get_db)):
         LIMIT 100
         """
         result = db.execute(text(query))
-        return [dict(row) for row in result.mappings()]
+        rows = [dict(row) for row in result.mappings()]
+        if rows:
+            return rows
+    except Exception:
+        db.rollback()
+
+    # Fallback to computing metrics directly from the students table
+    try:
+        students = db.query(Student).limit(100).all()
+        results = []
+        for s in students:
+            scores = [sc for sc in [s.math_score, s.prog_score, s.db_score, s.eng_score] if sc is not None]
+            avg_score = round(sum(scores) / len(scores), 1) if scores else 0.0
+            results.append({
+                "student_id": s.student_id,
+                "current_status": s.current_status or "Active",
+                "promedio": avg_score,
+                "wifi": int(s.attendance or 0) * 5
+            })
+        return results
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -315,8 +351,12 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/students")
-async def create_student(student: StudentCreate, db: Session = Depends(get_db)):
-    """Registra un nuevo estudiante (soldado) de forma asíncrona."""
+def create_student(
+    student: StudentCreate, 
+    background_tasks: BackgroundTasks, 
+    db: Session = Depends(get_db)
+):
+    """Registra un nuevo estudiante y encola la generación de embeddings en background."""
     # Verificar si ya existe
     existing = db.query(Student).filter(Student.student_id == student.student_id).first()
     if existing:
@@ -349,11 +389,8 @@ async def create_student(student: StudentCreate, db: Session = Depends(get_db)):
         db.commit()
         db.refresh(db_student)
         
-        # Sincronizar automáticamente el embedding RAG del estudiante recién creado
-        try:
-            await rag_service.upsert_student_embedding(db, db_student)
-        except Exception as emb_e:
-            print(f"⚠️ No se pudo inicializar el embedding RAG inmediatamente: {emb_e}")
+        # Encolar actualización del embedding en segundo plano
+        background_tasks.add_task(background_upsert_student_embedding, db_student.student_id)
             
         return {"message": "Soldado inscrito exitosamente", "student": student}
     except Exception as e:
@@ -404,8 +441,13 @@ def delete_student(student_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.put("/students/{student_id}")
-async def update_student(student_id: str, student_update: StudentUpdate, db: Session = Depends(get_db)):
-    """Actualiza la información de un soldado de forma asíncrona."""
+def update_student(
+    student_id: str, 
+    student_update: StudentUpdate, 
+    background_tasks: BackgroundTasks, 
+    db: Session = Depends(get_db)
+):
+    """Actualiza la información de un soldado y encola la actualización del embedding."""
     student = db.query(Student).filter(Student.student_id == student_id).first()
     if not student:
         raise HTTPException(status_code=404, detail="Soldado no encontrado")
@@ -442,11 +484,8 @@ async def update_student(student_id: str, student_update: StudentUpdate, db: Ses
         
         db.commit()
 
-        # Sincronizar automáticamente el embedding RAG del estudiante actualizado
-        try:
-            await rag_service.upsert_student_embedding(db, student)
-        except Exception as emb_e:
-            print(f"⚠️ No se pudo actualizar el embedding RAG inmediatamente: {emb_e}")
+        # Encolar actualización de embeddings en segundo plano
+        background_tasks.add_task(background_upsert_student_embedding, student_id)
 
         return {"message": "Datos actualizados", "student_id": student_id}
     except Exception as e:
@@ -583,6 +622,26 @@ async def query_rag(payload: RagQueryRequest, db: Session = Depends(get_db)):
         history_list = [h.dict() for h in payload.history] if payload.history else None
         result = await rag_service.query_rag_copilot(db, payload.question, payload.limit, history_list, selected_model=payload.model)
         return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/rag/stream")
+async def stream_rag(payload: RagQueryRequest, db: Session = Depends(get_db)):
+    """Streams the local RAG answer in real-time token by token via Server-Sent Events (SSE)."""
+    if not payload.question.strip():
+        raise HTTPException(status_code=400, detail="La pregunta no puede estar vacía.")
+    try:
+        history_list = [h.dict() for h in payload.history] if payload.history else None
+        return StreamingResponse(
+            rag_service.stream_rag_copilot(
+                db, 
+                payload.question, 
+                payload.limit, 
+                history_list, 
+                selected_model=payload.model
+            ),
+            media_type="text/event-stream"
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
