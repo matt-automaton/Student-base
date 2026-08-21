@@ -6,7 +6,8 @@ from fastapi.testclient import TestClient
 # Ensure backend directory is in path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from main import app
+from main import app, calculate_onboarding_risk, predict_student_risk
+from models import Student
 
 client = TestClient(app)
 
@@ -16,8 +17,169 @@ def test_app_initialization():
     assert app.version == "1.0.0"
 
 def test_health_check_response():
-    """Verify the API behaves correctly under basic requests."""
-    # Test client allows executing requests against FastAPI routes.
-    # If the root path '/' is not defined, FastAPI returns a 404, which is expected and verifies the server is listening.
+    """Verify the API behaves correctly on root endpoint."""
     response = client.get("/")
-    assert response.status_code in [200, 404]
+    assert response.status_code == 200
+    data = response.json()
+    assert data.get("status") == "Online"
+
+def test_calculate_onboarding_risk_demographics():
+    """Verify business logic rules for onboarding demographic risk."""
+    # High risk: low score (<500) + vulnerable socioeconomic level (E)
+    high_risk = calculate_onboarding_risk(entry_score=450, socioeconomic_level="E")
+    assert high_risk >= 0.50
+
+    # Low risk: high score (>=600) + high socioeconomic level (A)
+    low_risk = calculate_onboarding_risk(entry_score=700, socioeconomic_level="A")
+    assert low_risk <= 0.20
+
+def test_predict_student_risk_bounds():
+    """Verify predict_student_risk returns a valid probability between 0.0 and 1.0."""
+    dummy_student = Student(
+        student_id="test-risk-01",
+        first_name="Test",
+        last_name="Risk",
+        socioeconomic_level="C",
+        entry_score=550,
+        math_score=60,
+        prog_score=70,
+        db_score=65,
+        eng_score=80,
+        attendance=85,
+    )
+    risk = predict_student_risk(dummy_student)
+    assert isinstance(risk, float)
+    assert 0.0 <= risk <= 1.0
+
+def test_student_crud_lifecycle():
+    """Verify complete CRUD lifecycle: create, read, update, delete student."""
+    test_id = "test-student-999"
+
+    # 1. Clean up in case it remained from previous run
+    client.delete(f"/students/{test_id}")
+
+    # 2. Create student
+    payload = {
+        "student_id": test_id,
+        "first_name": "Marcus",
+        "last_name": "Fenix",
+        "email": "marcus.fenix@outerheaven.cl",
+        "socioeconomic_level": "D",
+        "entry_score": 520,
+        "math_score": 45,
+        "prog_score": 80,
+        "db_score": 60,
+        "eng_score": 75,
+        "attendance": 70
+    }
+    create_res = client.post("/students", json=payload)
+    assert create_res.status_code == 200
+
+    # 3. Duplicate creation should fail with 400
+    dup_res = client.post("/students", json=payload)
+    assert dup_res.status_code == 400
+
+    # 4. Read student
+    read_res = client.get(f"/students/{test_id}")
+    assert read_res.status_code == 200
+    read_data = read_res.json()
+    assert read_data["student_id"] == test_id
+    assert read_data["first_name"] == "Marcus"
+    assert read_data["stats"]["math"] == 45
+
+    # 5. Update student
+    update_payload = {
+        "math_score": 85,
+        "attendance": 95
+    }
+    update_res = client.put(f"/students/{test_id}", json=update_payload)
+    assert update_res.status_code == 200
+
+    # Verify update reflected
+    read_updated = client.get(f"/students/{test_id}").json()
+    assert read_updated["stats"]["math"] == 85
+    assert read_updated["stats"]["attendance"] == 95
+
+    # 6. Delete student
+    del_res = client.delete(f"/students/{test_id}")
+    assert del_res.status_code == 200
+
+    # Verify deleted
+    read_deleted = client.get(f"/students/{test_id}")
+    assert read_deleted.status_code == 404
+
+def test_dashboard_stats_endpoint():
+    """Verify that /admin/dashboard-stats returns the expected schema keys."""
+    response = client.get("/admin/dashboard-stats")
+    assert response.status_code == 200
+    data = response.json()
+    assert "total_students" in data
+    assert "risk_distribution" in data
+    assert "averages" in data
+    assert "subjects" in data
+    assert "attendance_by_risk" in data
+
+def test_risk_map_endpoint():
+    """Verify that /risk-map returns a valid list of student data."""
+    response = client.get("/risk-map")
+    assert response.status_code == 200
+    data = response.json()
+    assert isinstance(data, list)
+
+def test_rag_status_endpoint():
+    """Verify that /rag/status responds with connection or offline information."""
+    response = client.get("/rag/status")
+    assert response.status_code == 200
+    data = response.json()
+    assert "status" in data
+
+def test_rag_name_and_history_entity_resolution():
+    """Verify that _find_students_by_name_or_history resolves full names and conversational follow-ups."""
+    from database import SessionLocal
+    from rag_service import _find_students_by_name_or_history
+    
+    db = SessionLocal()
+    try:
+        # Create a test student
+        test_student = Student(
+            student_id="test-entity-01",
+            first_name="Fernando",
+            last_name="Navarro",
+            email="fernando.navarro@duocuc.cl",
+            socioeconomic_level="C",
+            entry_score=510,
+            math_score=43,
+            prog_score=65,
+            db_score=71,
+            eng_score=84,
+            attendance=50,
+            predicted_risk_score=0.99
+        )
+        existing = db.query(Student).filter(Student.student_id == "test-entity-01").first()
+        if not existing:
+            db.add(test_student)
+            db.commit()
+
+        # 1. Direct search by full name in complex question
+        found = _find_students_by_name_or_history(db, "como van los registros diarios de fernando navarro")
+        assert found is not None
+        assert any(s.student_id == "test-entity-01" for s in found)
+
+        # 2. Conversational follow-up using history
+        history = [
+            {"role": "user", "content": "Hablame de fernando navarro"},
+            {"role": "assistant", "content": "1. Fernando Navarro (RUT: test-entity-01). Riesgo: 99%."}
+        ]
+        followup_found = _find_students_by_name_or_history(db, "Y sus registros diarios como van?", history=history)
+        assert followup_found is not None
+        assert any(s.student_id == "test-entity-01" for s in followup_found)
+
+        # Clean up
+        to_del = db.query(Student).filter(Student.student_id == "test-entity-01").first()
+        if to_del:
+            db.delete(to_del)
+            db.commit()
+    finally:
+        db.close()
+
+

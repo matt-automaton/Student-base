@@ -1,5 +1,5 @@
 // src/services/api.js
-const API_URL = import.meta.env.VITE_API_URL || "";
+const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 
 // Datos Falsos para desarrollo en la pega
 // src/services/api.js
@@ -46,18 +46,28 @@ const MOCK_STUDENTS = [
 // Cambia a 'false' cuando estés en tu casa con el backend encendido
 const USE_MOCK = false; 
 
-export const getStudents = async () => {
+export const getStudents = async (search = "") => {
     if (USE_MOCK) {
         console.log("⚠️ MODO MOCK: Cargando datos simulados...");
         return new Promise((resolve) => {
-            setTimeout(() => resolve(MOCK_STUDENTS), 800); // Simulamos 0.8s de carga
+            const filtered = search
+                ? MOCK_STUDENTS.filter(s =>
+                    `${s.first_name} ${s.last_name}`.toLowerCase().includes(search.toLowerCase()) ||
+                    s.student_id.toLowerCase().includes(search.toLowerCase())
+                  )
+                : MOCK_STUDENTS;
+            setTimeout(() => resolve(filtered), 200);
         });
     } else {
         try {
-            const response = await fetch(`${API_URL}/students`);
+            const params = new URLSearchParams();
+            if (search && search.trim()) {
+                params.append("search", search.trim());
+            }
+            const queryString = params.toString() ? `?${params.toString()}` : "";
+            const response = await fetch(`${API_URL}/students${queryString}`);
             if (!response.ok) throw new Error("Error en la red");
             const data = await response.json();
-            // Ajustamos por si tu API devuelve { data: [...] } o directo [...]
             return data.data || data; 
         } catch (error) {
             console.error("Fallo de conexión:", error);
@@ -124,6 +134,78 @@ export const queryRag = async (question, history = [], model = null) => {
   } catch (error) {
     console.error("Error en consulta RAG:", error);
     throw error;
+  }
+};
+
+export const streamRagQuery = async ({
+  question,
+  history = [],
+  model = null,
+  onToken,
+  onSources,
+  onDone,
+  onError
+}) => {
+  try {
+    const response = await fetch(`${API_URL}/rag/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ question, history, model })
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      let currentEvent = null;
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          currentEvent = null;
+          continue;
+        }
+
+        if (trimmed.startsWith('event:')) {
+          currentEvent = trimmed.replace('event:', '').trim();
+        } else if (trimmed.startsWith('data:')) {
+          const rawData = trimmed.replace('data:', '').trim();
+          try {
+            const parsed = JSON.parse(rawData);
+            if (currentEvent === 'sources' && onSources) {
+              onSources(parsed);
+            } else if (currentEvent === 'token' && onToken) {
+              onToken(parsed.token);
+            } else if (currentEvent === 'error' && onError) {
+              onError(parsed.error);
+            } else if (currentEvent === 'done' && onDone) {
+              onDone(parsed);
+            }
+          } catch {
+            // ignore malformed JSON chunk
+          }
+        }
+      }
+    }
+
+    if (onDone) onDone({ done: true });
+  } catch (error) {
+    console.error("Error en streaming RAG:", error);
+    if (onError) onError(error.message || String(error));
   }
 };
 

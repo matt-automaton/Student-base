@@ -1,6 +1,8 @@
+import json
 import os
 import re
 import subprocess
+from typing import AsyncGenerator
 
 import httpx
 from sqlalchemy import func, text
@@ -210,22 +212,36 @@ async def generate_embedding(text_to_embed: str, is_query: bool = False) -> list
 
 def create_student_summary(db: Session, student: Student) -> str:
     """Generates a rich textual summary describing a student's full state."""
-    # Fetch academic history stats using raw SQL
-    history_query = text("SELECT subject_name, status FROM academic_history WHERE student_id = :sid")
-    history = db.execute(history_query, {"sid": student.student_id}).all()
-    failed_subjects = [h[0] for h in history if h[1] == "Reprobado"]
-    passed_count = len([h for h in history if h[1] == "Aprobado"])
-    total_subjects = len(history)
+    failed_subjects = []
+    passed_count = 0
+    total_subjects = 0
+    total_lms = 0
+    total_wifi = 0
+    total_late = 0
 
-    # Fetch daily log aggregates using raw SQL
-    logs_query = text("""
-        SELECT COALESCE(SUM(lms_logins), 0), COALESCE(SUM(campus_wifi_minutes), 0), COALESCE(SUM(late_submissions), 0)
-        FROM daily_activity_logs WHERE student_id = :sid
-    """)
-    log_stats = db.execute(logs_query, {"sid": student.student_id}).first()
-    total_lms = log_stats[0] if log_stats else 0
-    total_wifi = log_stats[1] if log_stats else 0
-    total_late = log_stats[2] if log_stats else 0
+    # Fetch academic history stats using raw SQL safely
+    try:
+        history_query = text("SELECT subject_name, status FROM academic_history WHERE student_id = :sid")
+        history = db.execute(history_query, {"sid": student.student_id}).all()
+        failed_subjects = [h[0] for h in history if h[1] == "Reprobado"]
+        passed_count = len([h for h in history if h[1] == "Aprobado"])
+        total_subjects = len(history)
+    except Exception:
+        pass
+
+    # Fetch daily log aggregates using raw SQL safely
+    try:
+        logs_query = text("""
+            SELECT COALESCE(SUM(lms_logins), 0), COALESCE(SUM(campus_wifi_minutes), 0), COALESCE(SUM(late_submissions), 0)
+            FROM daily_activity_logs WHERE student_id = :sid
+        """)
+        log_stats = db.execute(logs_query, {"sid": student.student_id}).first()
+        if log_stats:
+            total_lms = log_stats[0] or 0
+            total_wifi = log_stats[1] or 0
+            total_late = log_stats[2] or 0
+    except Exception:
+        pass
 
     summary = (
         f"Perfil Académico del Alumno: {student.first_name} {student.last_name}.\n"
@@ -341,12 +357,112 @@ def remove_accents(input_str: str) -> str:
     nfkd_form = unicodedata.normalize('NFKD', input_str)
     return "".join([c for c in nfkd_form if not unicodedata.combining(c)])
 
-def _try_structured_intent_routing(db: Session, question: str, query_limit: int):
+def _find_students_by_name_or_history(db: Session, question: str, history: list = None, limit: int = 4):
+    """
+    Detects if the query or previous conversation history refers to a specific student
+    by RUT/ID, Full Name, First/Last name, or conversational coreference (e.g. 'y sus registros diarios?').
+    """
+    q_norm = remove_accents(question.lower())
+
+    # Helper for unaccented name filter
+    def name_filter(name_str):
+        try:
+            return (func.unaccent(Student.first_name).ilike(f"%{name_str}%")) | (func.unaccent(Student.last_name).ilike(f"%{name_str}%"))
+        except Exception:
+            return (Student.first_name.ilike(f"%{name_str}%")) | (Student.last_name.ilike(f"%{name_str}%"))
+
+    # 1. Direct RUT / Student ID search
+    rut_matches = re.findall(r'\b\d{7,9}-[\dkK\d]\b|\b\d{7,9}\b', question)
+    if rut_matches:
+        for rut in rut_matches:
+            found = db.query(Student).filter(Student.student_id.ilike(f"%{rut}%")).all()
+            if found:
+                return found[:limit]
+
+    # 2. Check for two-word pairs (e.g. "fernando navarro")
+    words = [re.sub(r'[^\w]', '', w) for w in q_norm.split()]
+    words = [w for w in words if len(w) >= 3]
+
+    for i in range(len(words) - 1):
+        w1, w2 = words[i], words[i+1]
+        try:
+            matched = db.query(Student).filter(
+                ((name_filter(w1)) & (name_filter(w2)))
+            ).all()
+            if matched:
+                return matched[:limit]
+        except Exception:
+            pass
+
+    # 3. Follow-up query / conversational coreference with history (e.g. "y sus registros diarios?", "cómo le va?")
+    is_followup = any(p in q_norm for p in ["sus", "su", "el", "ella", "este", "esta", "le va", "del mismo", "dicho"]) or len(words) <= 4
+    if is_followup and history:
+        for msg in reversed(history):
+            content = msg.get("content", "")
+            if not content:
+                continue
+            hist_ruts = re.findall(r'\b\d{7,9}-[\dkK\d]\b', content)
+            if hist_ruts:
+                for hrut in hist_ruts:
+                    hist_matched = db.query(Student).filter(Student.student_id == hrut).all()
+                    if hist_matched:
+                        return hist_matched[:limit]
+
+            h_words = [re.sub(r'[^\w]', '', hw.lower()) for hw in content.split() if len(hw) >= 3]
+            for i in range(len(h_words) - 1):
+                hw1, hw2 = h_words[i], h_words[i+1]
+                try:
+                    matched = db.query(Student).filter(
+                        ((name_filter(hw1)) & (name_filter(hw2)))
+                    ).all()
+                    if matched:
+                        return matched[:limit]
+                except Exception:
+                    pass
+
+    # 4. Check for single word name matches (excluding pronouns, question words and domain words)
+    stop_words = {
+        "como", "van", "los", "las", "del", "por", "para", "con", "sin", "sobre", "entre",
+        "registros", "diarios", "registro", "diario", "asistencia", "notas", "nota", "promedio",
+        "rendimiento", "riesgo", "alumno", "alumnos", "estudiante", "estudiantes", "soldado",
+        "soldados", "hablame", "cuentame", "dime", "info", "informacion", "perfil", "estado",
+        "cuanto", "cuantos", "cuantas", "tiene", "estan", "esta", "sera", "seria", "todos",
+        "saber", "quiero", "puedes", "decir", "cual", "cuales", "quien", "quienes", "mas", "menos",
+        "sus", "su", "el", "ella", "ellos", "ellas", "este", "esta", "estos", "estas",
+        "ese", "esa", "esos", "esas", "aquel", "aquella", "aquellos", "aquellas", "mismo",
+        "misma", "mismos", "mismas", "dicho", "dicha", "dichos", "dichas", "que", "hace",
+        "hacen", "cada", "uno", "una", "unos", "unas", "otro", "otra", "otros", "otras"
+    }
+
+    name_candidates = [w for w in words if w not in stop_words and len(w) >= 4]
+    for cand in name_candidates:
+        try:
+            matched = db.query(Student).filter(name_filter(cand)).all()
+            if matched:
+                return matched[:limit]
+        except Exception:
+            pass
+
+    return None
+
+def _try_structured_intent_routing(db: Session, question: str, query_limit: int, history: list = None):
     """
     Attempts to route structured / analytical queries to SQL aggregations or DB queries directly.
     Returns a tuple: (matches, is_aggregate_query, agg_context)
     If no structured intent is detected, matches will be None.
     """
+    # 0. Check direct entity / student name match or follow-up history coreference first
+    specific_students = _find_students_by_name_or_history(db, question, history, query_limit)
+    if specific_students:
+        matches = []
+        for s in specific_students:
+            emb = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == s.student_id).first()
+            if not emb:
+                summary = create_student_summary(db, s)
+                emb = StudentEmbedding(student_id=s.student_id, summary_text=summary)
+            matches.append((emb, s))
+        return matches, False, ""
+
     q_normalized = remove_accents(question.lower())
     q_clean = re.sub(r'[¿?]', '', q_normalized).strip()
 
@@ -691,8 +807,8 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
     query_limit = extracted_nums[0] if extracted_nums else limit
     query_limit = max(1, min(query_limit, 20))
 
-    # Try structured intent routing first
-    matches, is_aggregate_query, agg_context = _try_structured_intent_routing(db, question, query_limit)
+    # Try structured intent routing first (including student entity extraction and conversational history)
+    matches, is_aggregate_query, agg_context = _try_structured_intent_routing(db, question, query_limit, history=history)
 
     # If no structured intent matched, perform vector search using query embedding
     if matches is None:
@@ -741,21 +857,14 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
     context_str = "\n\n---\n\n".join(context_chunks)
     
     system_prompt = (
-        "Eres el Asistente IA de Outer Heaven StudentBase, un sistema avanzado de retención estudiantil.\n"
-        "Tu misión es responder preguntas sobre el rendimiento, asistencia y riesgo de deserción de los estudiantes "
-        "basándote en la información provista en el contexto.\n"
-        "REGLA DE EXHAUSTIVIDAD: Debes analizar e incluir a TODOS los estudiantes provistos en el contexto que cumplan "
-        "con el criterio de la pregunta del usuario. Si los estudiantes provistos cumplen con la condición consultada, "
-        "DEBES presentar y resumir a ABSOLUTAMENTE TODOS ELLOS sin omitir a ninguno.\n"
-        "REGLA DE CONCISIÓN: Presenta un perfil muy resumido de cada alumno. Solo menciona los datos más críticos: "
-        "RUT, Email, Riesgo, Asistencia y un breve resumen de sus calificaciones. Evita repetir largas observaciones estáticas del sistema.\n"
-        "REGLA DE FORMATO ESTÉTICO (MARKDOWN):\n"
-        "- Utiliza numeración secuencial (1., 2., 3.) para los títulos de cada estudiante (ej. '1. Nombre del Alumno:').\n"
-        "- Usa viñetas guión ('- ') alineadas a la izquierda para los detalles. NO agregues espacios de sangría excesivos antes de las viñetas.\n"
-        "- Separa cada estudiante con un espacio en blanco (salto de línea duplo) para que se renderice como bloques independientes elegantes.\n"
-        "- En el párrafo de conclusión final, asegúrate de mencionar la cantidad EXACTA de estudiantes que enumeraste explícitamente en tu lista (ej. si enumeraste a 5 estudiantes, concluye refiriéndote a esos 5 estudiantes).\n"
-        "Sé preciso, objetivo, analítico y profesional.\n"
-        "Si realmente no hay información en el contexto sobre los estudiantes consultados, dilo honestamente."
+        "Eres el Asistente IA de Outer Heaven StudentBase, un asesor académico y estratega de retención estudiantil inteligente, elocuente y analítico.\n"
+        "Tu misión es responder preguntas sobre el rendimiento académico, asistencia, registros diarios y riesgo de deserción de los estudiantes basándote en la información provista en el contexto.\n\n"
+        "DIRECTRICES DE PERSONALIDAD Y ESTILO:\n"
+        "1. TONO FLUIDO, ELOCUENTE Y CONVERSACIONAL: No te limites a entregar solo una lista rígida de viñetas. Habla de forma natural, ejecutiva y cercana. Explica detalladamente qué significan los datos y cómo influyen en el riesgo del estudiante.\n"
+        "2. ANÁLISIS CUALITATIVO Y CUANTITATIVO: Analiza las asignaturas con buen rendimiento y aquellas en estado crítico, el comportamiento en campus (asistencia, actividad LMS, conexiones WiFi, entregas a tiempo o atrasadas) y el nivel socioeconómico.\n"
+        "3. RECOMENDACIONES Y PLANES DE INTERVENCIÓN: Siempre que un estudiante presente riesgo o ramos descendidos, propón recomendaciones pedagógicas concretas (ej. tutorías focalizadas, alertas tempranas, acompañamiento psicopedagógico o entrevistas con dirección de carrera).\n"
+        "4. EXHAUSTIVIDAD EN CONSULTAS GRUPALES: Si te piden listas de estudiantes, resume a todos los que cumplan la condición en el contexto y concluye con una síntesis comparativa global.\n"
+        "5. FORMATO MARKDOWN IMPECABLE: Emplea títulos claros, viñetas elegantes para cifras clave y párrafos fluidos y bien articulados."
     )
     
     user_prompt = (
@@ -837,3 +946,141 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
                 "sources": sources,
                 "show_sources": True
             }
+
+async def stream_rag_copilot(
+    db: Session,
+    question: str,
+    limit: int = 4,
+    history: list = None,
+    selected_model: str = None
+) -> AsyncGenerator[str, None]:
+    """
+    Streams the LLM response in real-time token by token using Server-Sent Events (SSE).
+    Yields:
+      - event: sources with JSON containing matched students and model info
+      - event: token with JSON containing individual generated text chunks
+      - event: done with final status
+    """
+    global _LAST_LOADED_LLM_MODEL
+    status = await check_rag_status()
+    target_model = selected_model if (selected_model and selected_model.strip()) else status.get("llm_model")
+
+    if not target_model:
+        yield f"event: error\ndata: {json.dumps({'error': 'No se encontró ningún LLM disponible en Ollama.'})}\n\n"
+        return
+
+    # Model switching management
+    if _LAST_LOADED_LLM_MODEL and _LAST_LOADED_LLM_MODEL != target_model:
+        await unload_ollama_model(_LAST_LOADED_LLM_MODEL)
+
+    _LAST_LOADED_LLM_MODEL = target_model
+
+    # Extract query limit
+    extracted_nums = [int(n) for n in re.findall(r'\b\d+\b', question)]
+    query_limit = extracted_nums[0] if extracted_nums else limit
+    query_limit = max(1, min(query_limit, 20))
+
+    # Structured intent routing or vector search (including student entity extraction and conversational history)
+    matches, is_aggregate_query, agg_context = _try_structured_intent_routing(db, question, query_limit, history=history)
+
+    if matches is None:
+        try:
+            query_vector = await generate_embedding(question, is_query=True)
+            matches = db.query(StudentEmbedding, Student).join(
+                Student, Student.student_id == StudentEmbedding.student_id
+            ).order_by(
+                StudentEmbedding.embedding.cosine_distance(query_vector)
+            ).limit(query_limit).all()
+        except Exception as emb_err:
+            print(f"Error in vector similarity search: {emb_err}")
+            matches = []
+
+    # Format sources and context
+    sources = []
+    context_chunks = []
+    if is_aggregate_query and agg_context:
+        context_chunks.append(agg_context)
+
+    if matches:
+        for emb, student in matches:
+            context_chunks.append(emb.summary_text)
+            sources.append({
+                "student_id": student.student_id,
+                "first_name": student.first_name,
+                "last_name": student.last_name,
+                "predicted_risk_score": float(student.predicted_risk_score),
+                "attendance": int(student.attendance)
+            })
+
+    # Emit sources event first
+    yield f"event: sources\ndata: {json.dumps({'sources': sources, 'model_used': target_model})}\n\n"
+
+    if not matches and not is_aggregate_query:
+        try:
+            is_empty = db.query(StudentEmbedding).count() == 0
+        except Exception:
+            is_empty = True
+        msg = "La base de datos de embeddings está vacía. Por favor, sincroniza los datos del RAG primero." if is_empty else "No se encontraron estudiantes que coincidan con la búsqueda."
+        yield f"event: token\ndata: {json.dumps({'token': msg})}\n\n"
+        yield f"event: done\ndata: {json.dumps({'done': True})}\n\n"
+        return
+
+    context_str = "\n\n---\n\n".join(context_chunks)
+
+    system_prompt = (
+        "Eres el Asistente IA de Outer Heaven StudentBase, un asesor académico y estratega de retención estudiantil inteligente, elocuente y analítico.\n"
+        "Tu misión es responder preguntas sobre el rendimiento académico, asistencia, registros diarios y riesgo de deserción de los estudiantes basándote en la información provista en el contexto.\n\n"
+        "DIRECTRICES DE PERSONALIDAD Y ESTILO:\n"
+        "1. TONO FLUIDO, ELOCUENTE Y CONVERSACIONAL: No te limites a entregar solo una lista rígida de viñetas. Habla de forma natural, ejecutiva y cercana. Explica detalladamente qué significan los datos y cómo influyen en el riesgo del estudiante.\n"
+        "2. ANÁLISIS CUALITATIVO Y CUANTITATIVO: Analiza las asignaturas con buen rendimiento y aquellas en estado crítico, el comportamiento en campus (asistencia, actividad LMS, conexiones WiFi, entregas a tiempo o atrasadas) y el nivel socioeconómico.\n"
+        "3. RECOMENDACIONES Y PLANES DE INTERVENCIÓN: Siempre que un estudiante presente riesgo o ramos descendidos, propón recomendaciones pedagógicas concretas (ej. tutorías focalizadas, alertas tempranas, acompañamiento psicopedagógico o entrevistas con dirección de carrera).\n"
+        "4. EXHAUSTIVIDAD EN CONSULTAS GRUPALES: Si te piden listas de estudiantes, resume a todos los que cumplan la condición en el contexto y concluye con una síntesis comparativa global.\n"
+        "5. FORMATO MARKDOWN IMPECABLE: Emplea títulos claros, viñetas elegantes para cifras clave y párrafos fluidos y bien articulados."
+    )
+
+    user_prompt = (
+        f"Contexto de Estudiantes:\n{context_str}\n\n"
+        f"Pregunta del Usuario: {question}\n\n"
+        f"Respuesta analítica:"
+    )
+
+    messages_for_llm = [{"role": "system", "content": system_prompt}]
+    if history:
+        for msg in history:
+            messages_for_llm.append({"role": msg["role"], "content": msg["content"]})
+    messages_for_llm.append({"role": "user", "content": user_prompt})
+
+    ollama_url = get_ollama_url()
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            async with client.stream(
+                "POST",
+                f"{ollama_url}/api/chat",
+                json={
+                    "model": target_model,
+                    "messages": messages_for_llm,
+                    "stream": True,
+                    "options": {"num_ctx": 8192}
+                }
+            ) as response:
+                if response.status_code == 200:
+                    async for line in response.aiter_lines():
+                        if not line:
+                            continue
+                        try:
+                            chunk = json.loads(line)
+                            token = chunk.get("message", {}).get("content", "")
+                            if token:
+                                yield f"event: token\ndata: {json.dumps({'token': token})}\n\n"
+                            if chunk.get("done", False):
+                                break
+                        except Exception:
+                            pass
+                else:
+                    # Fallback to non-streaming chat if streaming endpoint had error
+                    yield f"event: error\ndata: {json.dumps({'error': f'Error en Ollama HTTP {response.status_code}'})}\n\n"
+    except Exception as e:
+        print(f"Error streaming from Ollama: {e}")
+        yield f"event: error\ndata: {json.dumps({'error': str(e)})}\n\n"
+
+    yield f"event: done\ndata: {json.dumps({'done': True})}\n\n"

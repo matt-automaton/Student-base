@@ -3,7 +3,7 @@ version: '3.8'
 services:
   db:
     image: pgvector/pgvector:pg15
-    container_name: studentbase
+    container_name: studentbase-db
     restart: always
     environment:
       POSTGRES_USER: postgres
@@ -12,8 +12,30 @@ services:
     ports:
       - "5433:5432"
     volumes:
-      # Esto asegura que tus 2000 reclutas no desaparezcan al apagar el contenedor
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d student_base_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: studentbase-backend
+    restart: always
+    environment:
+      DATABASE_URL: postgresql+psycopg2://postgres:postgres@db:5432/student_base_db
+      OLLAMA_URL: http://host.docker.internal:11434
+      ALLOWED_ORIGINS: "*"
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
 volumes:
   postgres_data:
