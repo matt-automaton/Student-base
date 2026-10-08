@@ -394,13 +394,8 @@ def is_unaccent_supported(db: Session) -> bool:
         _UNACCENT_SUPPORTED = False
     return _UNACCENT_SUPPORTED
 
-def build_name_filter(db: Session, name_str: str):
-    """
-    Builds a SQLAlchemy filter condition for Student.first_name and Student.last_name
-    that matches regardless of accents/tildes and case.
-    Uses PostgreSQL unaccent if available, otherwise falls back to regex (~*) or term variants.
-    """
-    clean = (name_str or "").strip()
+def _build_single_term_name_filter(db: Session, term: str):
+    clean = (term or "").strip()
     if not clean:
         return None
     unaccented = remove_accents(clean).lower()
@@ -426,6 +421,31 @@ def build_name_filter(db: Session, name_str: str):
         (Student.last_name.ilike(f"%{clean}%")) |
         (Student.last_name.ilike(f"%{unaccented}%"))
     )
+
+def build_name_filter(db: Session, name_str: str):
+    """
+    Builds a SQLAlchemy filter condition for Student.first_name and Student.last_name
+    that matches regardless of accents/tildes and case, supporting single and full names.
+    Uses PostgreSQL unaccent if available, otherwise falls back to regex (~*) or term variants.
+    """
+    clean = (name_str or "").strip()
+    if not clean:
+        return None
+
+    # Handle multi-word queries (e.g. "Matías González" or "González, Matías")
+    words = [w for w in re.sub(r'[^\w\s]', ' ', clean).split() if w]
+    if len(words) > 1:
+        word_conds = []
+        for w in words:
+            cond = _build_single_term_name_filter(db, w)
+            if cond is not None:
+                word_conds.append(cond)
+        if word_conds:
+            from sqlalchemy import and_
+            return and_(*word_conds)
+
+    return _build_single_term_name_filter(db, clean)
+
 
 def _find_students_by_name_or_history(db: Session, question: str, history: list = None, limit: int = 4):
     """

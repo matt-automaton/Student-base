@@ -1,5 +1,5 @@
 // src/services/api.js
-import { includesIgnoreCaseAndAccents } from '../utils/text';
+import { matchesStudentQuery } from '../utils/text';
 
 const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 const API_KEY = import.meta.env.VITE_API_KEY || "";
@@ -61,10 +61,7 @@ export const getStudents = async (search = "") => {
         console.log("⚠️ MODO MOCK: Cargando datos simulados...");
         return new Promise((resolve) => {
             const filtered = search
-                ? MOCK_STUDENTS.filter(s =>
-                    includesIgnoreCaseAndAccents(`${s.first_name} ${s.last_name}`, search) ||
-                    includesIgnoreCaseAndAccents(s.student_id, search)
-                  )
+                ? MOCK_STUDENTS.filter(s => matchesStudentQuery(s, search))
                 : MOCK_STUDENTS;
             setTimeout(() => resolve(filtered), 200);
         });

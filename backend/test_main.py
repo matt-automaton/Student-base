@@ -297,6 +297,18 @@ def test_accent_insensitive_search():
         assert res3.status_code == 200
         data3 = res3.json()
         assert any(s["student_id"] == accent_student_id for s in data3)
+
+        # 3. Full name search without accents
+        res4 = client.get("/students?search=matias gonzalez")
+        assert res4.status_code == 200
+        data4 = res4.json()
+        assert any(s["student_id"] == accent_student_id for s in data4)
+
+        # 4. Inverted full name with comma and accents
+        res5 = client.get("/students?search=González, Matías")
+        assert res5.status_code == 200
+        data5 = res5.json()
+        assert any(s["student_id"] == accent_student_id for s in data5)
     finally:
         try:
             item = db.query(Student).filter(Student.student_id == accent_student_id).first()
