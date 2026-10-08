@@ -1,5 +1,5 @@
 // src/services/api.js
-import { includesIgnoreCaseAndAccents, matchesStudentQuery } from '../utils/text';
+import { matchesStudentQuery } from '../utils/text';
 
 const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 const API_KEY = import.meta.env.VITE_API_KEY || "";
