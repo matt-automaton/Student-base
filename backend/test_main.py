@@ -255,5 +255,54 @@ def test_rag_name_counting_aggregation():
         db.close()
 
 
+def test_accent_insensitive_search():
+    """Verify that search finds students regardless of accents and tildes in both search query and DB."""
+    from database import SessionLocal
+    from models import Student
 
+    db = SessionLocal()
+    accent_student_id = "test-accent-01"
+    try:
+        existing = db.query(Student).filter(Student.student_id == accent_student_id).first()
+        if not existing:
+            db.add(Student(
+                student_id=accent_student_id,
+                first_name="Matías",
+                last_name="González",
+                email="matias.gonzalez@test.cl",
+                socioeconomic_level="A",
+                entry_score=650,
+                math_score=80,
+                prog_score=85,
+                db_score=75,
+                eng_score=90,
+                attendance=92,
+                predicted_risk_score=0.10
+            ))
+            db.commit()
 
+        # 1. Search without accents against accented record in DB
+        res1 = client.get("/students?search=matias")
+        assert res1.status_code == 200
+        data1 = res1.json()
+        assert any(s["student_id"] == accent_student_id for s in data1)
+
+        res2 = client.get("/students?search=gonzalez")
+        assert res2.status_code == 200
+        data2 = res2.json()
+        assert any(s["student_id"] == accent_student_id for s in data2)
+
+        # 2. Search with accents against accented record
+        res3 = client.get("/students?search=Matías")
+        assert res3.status_code == 200
+        data3 = res3.json()
+        assert any(s["student_id"] == accent_student_id for s in data3)
+    finally:
+        try:
+            item = db.query(Student).filter(Student.student_id == accent_student_id).first()
+            if item:
+                db.delete(item)
+            db.commit()
+        except Exception:
+            db.rollback()
+        db.close()
