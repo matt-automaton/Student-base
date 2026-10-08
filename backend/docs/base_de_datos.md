@@ -113,6 +113,8 @@ CREATE TABLE student_embeddings (
 
 ## Diagrama de Relaciones
 
+![Diagrama Entidad-Relación de la Base de Datos](../img/er_diagram.png)
+
 ```
 students
     │

@@ -1,50 +1,66 @@
-# Referencia de Endpoints — StudentBase API
+# 📚 Referencia de Endpoints — StudentBase API
 
-> Documento técnico detallado de todos los endpoints REST del backend.  
-> Base URL: `http://127.0.0.1:8000`
+> **API REST del Sistema de Retención Estudiantil**  
+> **Proyecto de Título · Ingeniería en Informática · DUOC UC**  
+> **Base URL:** `http://127.0.0.1:8000`  
+> **Documentación Interactiva (Swagger UI):** `http://127.0.0.1:8000/docs`  
+> **Documentación ReDoc:** `http://127.0.0.1:8000/redoc`
 
 ---
 
-## GET `/`
+## 1. Health Check y Estado General
 
-**Health Check**
+### GET `/`
 
-Verifica que la API esté en línea.
+Verifica la disponibilidad y salud del servidor API.
 
-**Respuesta exitosa (200):**
+**Respuesta Exitosa (200 OK):**
 ```json
 {
   "status": "Online",
-  "system": "Outer Heaven Student Base",
-  "message": "Bienvenido, Boss."
+  "system": "StudentBase Academic System",
+  "message": "Sistema de Retención Estudiantil Operativo."
 }
 ```
 
 ---
 
-## GET `/students`
+## 2. Gestión de Estudiantes (CRUD)
 
-**Listar todos los estudiantes**
+### GET `/students`
 
-Retorna el listado completo de estudiantes con sus estadísticas académicas y puntaje de riesgo predicho por el modelo ML.
+Retorna la lista de estudiantes registrados con sus calificaciones, asistencia, riesgo predicho y factores explicables de IA (XAI).
 
-**Respuesta exitosa (200):**
+**Parámetros de Consulta (Query Params):**
+| Parámetro | Tipo | Requerido | Descripción |
+|---|---|---|---|
+| `search` | `string` | No | Filtra por coincidencia parcial en nombre, apellido o RUT. |
+| `limit` | `integer` | No | Número máximo de registros a retornar. |
+| `offset` | `integer` | No | Número de registros a omitir (para paginación tradicional). Default: `0`. |
+
+**Respuesta Exitosa (200 OK):**
 ```json
 [
   {
-    "student_id": "18231671-6",
-    "first_name": "Leandro",
-    "last_name": "Albornoz",
-    "email": "leandro.albornoz@duocuc.cl",
-    "socioeconomic_level": "C",
-    "entry_score": 550,
-    "predicted_risk_score": 0.32,
+    "student_id": "19482103-2",
+    "first_name": "Camila",
+    "last_name": "Santander",
+    "email": "c.santander@duocuc.cl",
+    "socioeconomic_level": "D",
+    "entry_score": 450,
+    "predicted_risk_score": 0.78,
+    "risk_factors": [
+      "Asistencia crítica (42%)",
+      "Reprobación en Matemáticas (30 pts)",
+      "Puntaje de admisión bajo (450 pts)",
+      "Vulnerabilidad socioeconómica (Tramo D)"
+    ],
     "stats": {
-      "math": 72.0,
-      "prog": 68.0,
-      "db": 55.0,
-      "eng": 61.0,
-      "attendance": 78.0
+      "math": 30.0,
+      "prog": 45.0,
+      "db": 38.0,
+      "eng": 55.0,
+      "attendance": 42.0
     }
   }
 ]
@@ -52,283 +68,306 @@ Retorna el listado completo de estudiantes con sus estadísticas académicas y p
 
 ---
 
-## GET `/students/{student_id}`
+### GET `/students/{student_id}`
 
-**Obtener detalle de un estudiante**
+Obtiene el perfil detallado de un estudiante específico recalculando su riesgo en tiempo real con el modelo de Machine Learning.
 
-Busca un estudiante por su ID/RUN y recalcula su riesgo en tiempo real con el modelo ML.
+**Parámetros de Ruta:**
+- `student_id` (string, obligatorio): RUN o ID único del estudiante (ej: `19482103-2`).
 
-**Parámetros de ruta:**
-| Parámetro | Tipo | Descripción |
-|---|---|---|
-| `student_id` | string | RUN o ID único del estudiante |
+**Respuesta Exitosa (200 OK):** Mismo formato que el objeto individual de `GET /students`.
 
-**Respuesta exitosa (200):**
-```json
-{
-  "student_id": "18231671-6",
-  "first_name": "Leandro",
-  "last_name": "Albornoz",
-  "email": "leandro.albornoz@duocuc.cl",
-  "socioeconomic_level": "C",
-  "entry_score": 550,
-  "predicted_risk_score": 0.32,
-  "stats": {
-    "math": 72,
-    "prog": 68,
-    "db": 55,
-    "eng": 61,
-    "attendance": 78
-  }
-}
-```
-
-**Error (404):**
-```json
-{ "detail": "Soldado no encontrado en la base" }
-```
+**Errores Posibles:**
+- `404 Not Found`:
+  ```json
+  { "detail": "Estudiante no encontrado en el sistema" }
+  ```
 
 ---
 
-## POST `/students`
+### POST `/students`
 
-**Registrar un nuevo estudiante**
+Matricula un nuevo estudiante en el sistema.
+- Calcula de forma inmediata su probabilidad de riesgo (`predicted_risk_score`) usando el modelo de Random Forest (o heurística de onboarding).
+- Encola una tarea asíncrona en segundo plano (`BackgroundTasks`) para generar su vector semántico en `student_embeddings` (pgvector).
 
-Crea un nuevo registro de estudiante. El sistema calcula automáticamente el `predicted_risk_score` usando el modelo ML (o la función heurística si el modelo no está disponible).
-
-**Body (application/json):**
+**Cuerpo de la Petición (`application/json`):**
 ```json
 {
-  "student_id": "19000000-1",
-  "first_name": "Ana",
-  "last_name": "González",
-  "email": "ana.gonzalez@duocuc.cl",
-  "socioeconomic_level": "B",
+  "student_id": "20123456-7",
+  "first_name": "Ignacio",
+  "last_name": "Valenzuela",
+  "email": "i.valenzuela@duocuc.cl",
+  "socioeconomic_level": "C",
   "entry_score": 620,
   "math_score": 75,
   "prog_score": 80,
   "db_score": 70,
   "eng_score": 65,
-  "attendance": 90
+  "attendance": 88
 }
 ```
 
-| Campo | Tipo | Requerido | Descripción |
-|---|---|---|---|
-| `student_id` | string | ✅ | RUN o ID único |
-| `first_name` | string | ✅ | Nombre |
-| `last_name` | string | ✅ | Apellido |
-| `email` | string | ✅ | Correo institucional |
-| `socioeconomic_level` | string | ✅ | A, B, C, D o E |
-| `entry_score` | int | ✅ | Puntaje de ingreso |
-| `math_score` | int | ❌ | Nota Matemáticas (default: 0) |
-| `prog_score` | int | ❌ | Nota Programación (default: 0) |
-| `db_score` | int | ❌ | Nota Base de Datos (default: 0) |
-| `eng_score` | int | ❌ | Nota Inglés (default: 0) |
-| `attendance` | int | ❌ | Asistencia % (default: 0) |
-
-**Respuesta exitosa (200):**
+**Respuesta Exitosa (200 OK):**
 ```json
 {
-  "message": "Soldado inscrito exitosamente",
+  "message": "Estudiante matriculado exitosamente",
   "student": { ... }
 }
 ```
 
-**Error si ya existe (400):**
-```json
-{ "detail": "El soldado ya está registrado en la base." }
-```
+**Errores Posibles:**
+- `400 Bad Request`: Si el estudiante ya se encuentra matriculado.
 
 ---
 
-## PUT `/students/{student_id}`
+### PUT `/students/{student_id}`
 
-**Actualizar datos de un estudiante**
+Actualiza datos personales, demográficos o calificaciones de un estudiante.
+- Recalcula el riesgo automáticamente con el nuevo perfil.
+- Encola la actualización de su embedding semántico en segundo plano.
 
-Actualiza parcialmente los datos de un estudiante. Solo se actualizan los campos enviados. Tras la actualización, se recalcula el `predicted_risk_score`.
-
-**Body (application/json) — todos los campos son opcionales:**
+**Cuerpo de la Petición (`application/json`):** Campos opcionales:
 ```json
 {
-  "math_score": 85,
-  "attendance": 95,
-  "email": "nuevo@duocuc.cl"
+  "math_score": 65,
+  "attendance": 90,
+  "email": "ignacio.nuevo@duocuc.cl"
 }
 ```
 
-**Respuesta exitosa (200):**
+**Respuesta Exitosa (200 OK):**
 ```json
 {
-  "message": "Datos actualizados",
-  "student_id": "18231671-6"
+  "message": "Datos actualizados exitosamente",
+  "student_id": "20123456-7"
 }
 ```
 
 ---
 
-## DELETE `/students/{student_id}`
+### DELETE `/students/{student_id}`
 
-**Eliminar un estudiante**
+Elimina permanentemente el registro del estudiante de la base de datos (y en cascada sus relaciones asociadas).
 
-Elimina permanentemente el registro de un estudiante. Cascada en `academic_history`, `daily_activity_logs` y `student_embeddings`.
-
-**Respuesta exitosa (200):**
+**Respuesta Exitosa (200 OK):**
 ```json
-{ "message": "Registro del soldado 18231671-6 eliminado permanentemente." }
+{
+  "message": "Registro del estudiante 20123456-7 eliminado exitosamente."
+}
 ```
 
 ---
 
-## GET `/risk-map`
+## 3. Analítica y Métricas Institucionales
 
-**Datos para mapa de riesgo**
+### GET `/admin/dashboard-stats`
 
-Retorna hasta 100 registros con promedio de notas y tiempo de WiFi por estudiante, agrupados por estado. Diseñado para alimentar gráficos de visualización.
+Genera métricas consolidadas y distribuciones para el Dashboard analítico. **Optimizado con agregaciones directas a nivel de motor SQL** para garantizar alta velocidad de respuesta sin traer miles de registros a memoria.
 
-**Respuesta exitosa (200):**
+**Respuesta Exitosa (200 OK):**
+```json
+{
+  "total_students": 1002,
+  "risk_distribution": {
+    "critical": 145,
+    "high": 210,
+    "medium": 320,
+    "low": 327
+  },
+  "averages": {
+    "risk": 0.38,
+    "attendance": 76.4,
+    "entry_score": 585.2
+  },
+  "subjects": {
+    "math": 58.6,
+    "prog": 64.2,
+    "db": 62.1,
+    "eng": 69.8
+  },
+  "attendance_by_risk": {
+    "critical": 44.3,
+    "high": 68.7,
+    "medium": 81.2,
+    "low": 92.5
+  }
+}
+```
+
+---
+
+### GET `/risk-map`
+
+Obtiene los puntos de dispersión para correlacionar el promedio académico con el uso de WiFi institucional (proxy de permanencia física en campus).
+
+**Respuesta Exitosa (200 OK):**
 ```json
 [
   {
     "student_id": "18231671-6",
     "current_status": "Active",
-    "promedio": 68.3,
-    "wifi": 245
+    "promedio": 68.5,
+    "wifi": 340
   }
 ]
 ```
 
 ---
 
-## POST `/upload-students`
+### POST `/admin/recalculate-risks`
 
-**Carga masiva desde Excel**
+Recorre todos los alumnos registrados y actualiza su predicción de riesgo mediante el modelo serializado `student_risk_model.pkl`.
 
-Recibe un archivo `.xlsx` y registra en lote a todos los estudiantes del archivo. Los estudiantes que ya existen en la base son omitidos (sin error).
-
-**Body:** `multipart/form-data`  
-| Campo | Tipo | Descripción |
-|---|---|---|
-| `file` | file | Archivo Excel (.xlsx) |
-
-**Columnas requeridas en el Excel:**
-`student_id`, `first_name`, `last_name`, `email`, `socioeconomic_level`, `entry_score`
-
-**Respuesta exitosa (200):**
+**Respuesta Exitosa (200 OK):**
 ```json
 {
-  "message": "Proceso terminado. Insertados: 150",
-  "errors": []
+  "message": "Operación Exitosa: Se recalcularon los riesgos de 1002 estudiantes."
 }
 ```
 
 ---
 
-## POST `/admin/recalculate-risks`
+### POST `/upload-students`
 
-**Recalcular riesgos de todos los alumnos**
+Permite la carga masiva de alumnos desde una planilla Excel (`.xlsx`).
+- Valida que existan las columnas obligatorias: `student_id`, `first_name`, `last_name`, `email`, `socioeconomic_level`, `entry_score`.
+- Omite duplicados existentes en la base de datos.
+- Predice el riesgo de cada alumno nuevo.
+- Dispara en segundo plano la sincronización vectorial (`BackgroundTasks`).
 
-⚠️ Operación costosa. Recorre toda la tabla `students` y recalcula el `predicted_risk_score` de cada alumno usando el modelo ML actual.
+**Content-Type:** `multipart/form-data`  
+**Body:** `file`: Archivo binario Excel (.xlsx)
 
-**Respuesta exitosa (200):**
+**Respuesta Exitosa (200 OK):**
 ```json
 {
-  "message": "Operación Exitosa: Se recalcularon los riesgos de 1002 soldados."
+  "message": "Proceso terminado. Insertados: 120. Sincronización de embeddings iniciada en segundo plano.",
+  "errors": [],
+  "count_inserted": 120
 }
 ```
 
 ---
 
-## GET `/rag/status`
+## 4. Copilot IA y RAG (Retrieval-Augmented Generation)
 
-**Estado del sistema RAG**
+### GET `/rag/status`
 
-Verifica la conexión con Ollama, lista los modelos disponibles y cuenta los embeddings cacheados.
+Verifica el estado del servicio local Ollama y las métricas de vectorización en base de datos.
 
-**Respuesta exitosa (200):**
+**Respuesta Exitosa (200 OK):**
 ```json
 {
-  "status": "Ollama Online",
+  "status": "Online",
+  "service": "Ollama Local RAG Service",
   "embedding_model": "nomic-embed-text",
-  "embedding_model_installed": true,
-  "llm_model": "mistral-nemo:latest",
-  "all_models": ["nomic-embed-text:latest", "mistral-nemo:latest"],
+  "available_llm_models": ["mistral-nemo:latest", "llama3.1:latest"],
+  "selected_model": "mistral-nemo:latest",
   "cached_embeddings_count": 1002
 }
 ```
 
 ---
 
-## POST `/rag/sync`
+### POST `/rag/sync`
 
-**Sincronizar embeddings**
+Sincroniza y genera los vectores de embedding (768 dimensiones) para los estudiantes que aún no se encuentran indexados en PostgreSQL `pgvector`.
 
-Genera y almacena vectores de embedding para todos los estudiantes que aún no tienen uno en la tabla `student_embeddings`. Requiere Ollama online con `nomic-embed-text`.
+**Cuerpo de la Petición (`application/json`, opcional):**
+```json
+{
+  "force_reembed": false
+}
+```
 
-**Respuesta exitosa (200):**
+**Respuesta Exitosa (200 OK):**
 ```json
 {
   "message": "Sincronización de embeddings completada",
-  "synced_count": 150
+  "synced_count": 45,
+  "force_reembed": false
 }
 ```
 
 ---
 
-## POST `/rag/query`
+### POST `/rag/query`
 
-**Consulta al Copilot IA**
+Consulta síncrona tradicional al Copilot IA sobre la base estudiantil.
 
-Envía una pregunta en lenguaje natural. El sistema detecta el tipo de consulta, recupera el contexto relevante y genera una respuesta analítica usando el LLM.
-
-**Body (application/json):**
+**Cuerpo de la Petición (`application/json`):**
 ```json
 {
-  "question": "¿Cuáles son los 5 estudiantes con mayor riesgo de deserción?",
-  "limit": 5
+  "question": "¿Quiénes son los estudiantes con mayor riesgo en primer año?",
+  "limit": 4,
+  "history": [
+    { "role": "user", "content": "Hola" },
+    { "role": "assistant", "content": "¡Hola! ¿En qué puedo ayudarte?" }
+  ],
+  "model": "mistral-nemo:latest"
 }
 ```
 
-| Campo | Tipo | Requerido | Descripción |
-|---|---|---|---|
-| `question` | string | ✅ | Pregunta en lenguaje natural |
-| `limit` | int | ❌ | Número de resultados (default: 4, max: 20) |
-
-**Respuesta exitosa (200):**
+**Respuesta Exitosa (200 OK):**
 ```json
 {
-  "answer": "Los 5 estudiantes con mayor probabilidad de deserción son: ...",
+  "answer": "Los estudiantes que presentan el mayor riesgo de deserción son...",
   "sources": [
     {
-      "student_id": "19500000-1",
-      "first_name": "Carlos",
-      "last_name": "Riquelme",
-      "predicted_risk_score": 0.91,
-      "attendance": 45
+      "student_id": "19482103-2",
+      "name": "Camila Santander",
+      "risk": 0.78
     }
   ],
-  "show_sources": true,
   "model_used": "mistral-nemo:latest"
 }
 ```
 
-**Tipos de consultas soportadas:**
+---
 
-| Tipo | Ejemplo |
-|---|---|
-| Mayor/menor riesgo | "¿Quiénes tienen más riesgo?" |
-| Baja/alta asistencia | "¿Quiénes faltan más a clases?" |
-| Peores/mejores notas | "¿Quiénes están reprobando?" |
-| Conteo por rango | "¿Cuántos tienen riesgo entre 50% y 80%?" |
-| Estadísticas generales | "¿Cuál es el promedio de asistencia?" |
-| Semántica libre | "¿Qué estudiantes de nivel E tienen problemas?" |
+### POST `/rag/stream`
+
+**Streaming en tiempo real** de la respuesta del Copilot IA mediante **Server-Sent Events (SSE)**. Permite que la interfaz reciba las palabras conforme el modelo local las va procesando.
+
+**Cuerpo de la Petición (`application/json`):** Idéntico a `POST /rag/query`.  
+**Content-Type de Respuesta:** `text/event-stream`
+
+**Flujo de Eventos SSE:**
+```
+event: sources
+data: [{"student_id": "19482103-2", "name": "Camila Santander", "risk": 0.78}]
+
+event: token
+data: {"token": "Los "}
+
+event: token
+data: {"token": "estudiantes "}
+
+event: token
+data: {"token": "con "}
+
+event: done
+data: {"done": true, "model_used": "mistral-nemo:latest"}
+```
 
 ---
 
-## Códigos de Error Comunes
+### POST `/rag/unload-model`
 
-| Código | Significado |
-|---|---|
-| 400 | Datos inválidos o recurso duplicado |
-| 404 | Estudiante no encontrado |
-| 500 | Error interno del servidor (ver detalle en `detail`) |
+Solicita a Ollama descargar un modelo LLM de la memoria RAM/VRAM del servidor, liberando recursos computacionales inmediatamente tras su uso o al cambiar de modelo.
+
+**Cuerpo de la Petición (`application/json`):**
+```json
+{
+  "model": "mistral-nemo:latest"
+}
+```
+
+**Respuesta Exitosa (200 OK):**
+```json
+{
+  "message": "Modelo mistral-nemo:latest liberado de memoria.",
+  "success": true
+}
+```

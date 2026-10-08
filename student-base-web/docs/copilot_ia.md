@@ -1,151 +1,155 @@
-# Copilot IA — Guía de Usuario
+# 🤖 Copilot IA — Guía de Usuario y Funcionamiento
 
-## Sistema de Consulta en Lenguaje Natural (RAG)
-
-El **Copilot IA** es el asistente de inteligencia artificial integrado en StudentBase que permite hacer preguntas sobre la base estudiantil en lenguaje natural (español e inglés).
-
----
-
-## Cómo Activar el Copilot
-
-1. Haz clic en el botón **"🤖 Copilot IA (RAG)"** en la barra lateral izquierda
-2. El panel se abrirá a la derecha de la pantalla
-3. Verifica que el indicador muestre **"Ollama Online"** (punto verde)
+> **Proyecto:** StudentBase — Sistema de Retención Estudiantil con IA  
+> **Módulo:** `student-base-web` · Asistente Conversacional Inteligente (RAG)  
+> **Propósito:** Manual de usuario y explicación técnica del asistente en lenguaje natural para docentes y directivos.
 
 ---
 
-## Panel del Copilot
+## 1. ¿Qué es el Copilot IA?
+
+El **Copilot IA** es un asistente virtual integrado en StudentBase que permite realizar consultas en lenguaje natural sobre la base de datos de estudiantes.
+
+Utiliza una arquitectura **RAG (Retrieval-Augmented Generation)**:
+1. **Recuperación Semántica y Estructurada:** Cuando el usuario hace una pregunta, el sistema busca en la base de datos PostgreSQL los registros más relevantes (mediante búsqueda vectorial por similitud de coseno en `pgvector` o mediante consultas SQL automáticas).
+2. **Generación con LLM Local:** La información recuperada se inyecta como contexto en un Modelo de Lenguaje Grande (LLM) ejecutado localmente a través de **Ollama** (ej. Mistral Nemo o Llama 3.1), el cual formula una respuesta precisa y fundamentada.
+3. **Streaming en Tiempo Real (SSE):** La respuesta se transmite token a token (palabra por palabra) a la interfaz mediante *Server-Sent Events*, ofreciendo una experiencia interactiva sin tiempos muertos.
+
+---
+
+## 2. Cómo Acceder al Copilot
+
+1. En la barra lateral izquierda del sistema, haz clic en el botón con ícono de robot: **"🤖 Copilot IA (RAG)"**.
+2. Se desplegará el panel lateral tipo **Drawer** en el costado derecho de la pantalla.
+3. Observa el indicador de estado en la parte superior:
+   - 🟢 **Ollama Online:** El servidor local de IA está activo y listo para responder.
+   - 🔴 **Ollama Offline:** Indica que el servicio de Ollama no está ejecutándose en `http://localhost:11434`.
+
+---
+
+## 3. Elementos de la Interfaz del Copilot
 
 ```
-┌─────────────────────────────────────┐
-│ 🤖 Copilot IA  Outer Heaven Ret.  ✕│
-├─────────────────────────────────────┤
-│ 🟢 Ollama: mistral-nemo  [1002 Emb] │ [🔄 Sync]
-├─────────────────────────────────────┤
-│                                     │
-│  IA: ¡Hola, Boss! Soy tu Copilot... │
-│                                     │
-│     Usuario: ¿Quiénes tienen más...?│
-│                                     │
-│  IA: Los 5 estudiantes con mayor... │
-│     👤 González, Ana (91% riesgo)   │
-│     👤 Riquelme, Carlos (88% riesgo)│
-│                                     │
-├─────────────────────────────────────┤
-│ [Pregunta sobre estudiantes...] [→] │
-└─────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│ 🤖 Copilot IA              [ 🧹 Limpiar ]   [ ✕ Cerrar ]    │
+├─────────────────────────────────────────────────────────────┤
+│ 🟢 Ollama Online   [ mistral-nemo:latest ▼ ]   [ 🔄 Sync ]   │
+│ 🧠 1,002 embeddings cacheados en base de datos              │
+├─────────────────────────────────────────────────────────────┤
+│                                                             │
+│  🤖 Asistente:                                              │
+│     ¡Hola! Soy tu Copilot de Retención Estudiantil...       │
+│                                                             │
+│  👤 Usuario:                                                │
+│     ¿Cuáles son los estudiantes con mayor riesgo de         │
+│     deserción en primer año?                                │
+│                                                             │
+│  🤖 Asistente:                                              │
+│     Los alumnos con mayor riesgo presentan problemas de     │
+│     asistencia crítica y baja nota en matemáticas:          │
+│     1. González, Ana (Riesgo: 92%)                          │
+│     2. Riquelme, Carlos (Riesgo: 88%)                       │
+│                                                             │
+│     Fuentes consultadas:                                    │
+│     [👤 19842103-2 - Ana González]                          │
+│     [👤 18392011-5 - Carlos Riquelme]                       │
+│                                                             │
+├─────────────────────────────────────────────────────────────┤
+│ [ Escribe una pregunta sobre los estudiantes...      ] [ ➤ ]│
+└─────────────────────────────────────────────────────────────┘
+```
+
+### 3.1 Selector Dinámico de Modelos LLM
+Permite alternar entre los distintos modelos disponibles en Ollama (por ejemplo: `mistral-nemo:latest`, `llama3.1:latest`, `qwen2.5:latest`).
+- Al cambiar de modelo, el sistema envía una solicitud al backend (`POST /rag/unload-model`) para **descargar de la memoria RAM/VRAM** el modelo anterior, optimizando el consumo de recursos de la máquina del docente o evaluador.
+
+### 3.2 Sincronización Vectorial (`🔄 Sync`)
+Genera o actualiza los vectores de incrustación (*embeddings*) de 768 dimensiones para todos los alumnos que aún no los posean en la base de datos `pgvector`.
+- Si se ingresan nuevos estudiantes manualmente o por Excel, basta presionar este botón para mantener la IA al día.
+
+### 3.3 Streaming en Tiempo Real
+A diferencia de las llamadas HTTP tradicionales donde se debe esperar la respuesta completa durante varios segundos, el Copilot de StudentBase utiliza **Server-Sent Events (SSE)** para ir mostrando la respuesta a medida que el LLM genera cada palabra.
+
+### 3.4 Historial Multiturno y Contextual
+El asistente recuerda las preguntas previas dentro de la misma sesión, permitiendo conversaciones fluidas y repreguntas (ej: *"¿Y cuál es su asistencia?"*, *"¿Qué nivel socioeconómico tienen ellos?"*).
+
+### 3.5 Citas y Navegación Directa (Sources)
+Debajo de cada respuesta generada, el sistema lista las fuentes consultadas. Al hacer clic en el badge de cualquier estudiante (ej: `👤 19842103-2 - Ana González`), la aplicación web **selecciona y abre automáticamente la ficha técnica de ese alumno** en la vista principal.
+
+---
+
+## 4. Ejemplos de Preguntas que Puedes Hacerle al Copilot
+
+### 📊 1. Consultas Estadísticas y Métricas Globales
+- *"¿Cuántos estudiantes tenemos registrados en total?"*
+- *"¿Cuál es el promedio general de asistencia de la institución?"*
+- *"¿Cuál es la asignatura con peor rendimiento promedio?"*
+- *"¿Cómo se distribuyen los estudiantes en los distintos tramos socioeconómicos?"*
+
+### ⚠️ 2. Detección y Análisis de Riesgo Académico
+- *"¿Quiénes son los 5 estudiantes con mayor probabilidad de deserción?"*
+- *"¿Cuántos estudiantes se encuentran en riesgo crítico (superior al 70%)?"*
+- *"¿Qué factores comunes presentan los alumnos con alto riesgo?"*
+- *"¿Hay estudiantes con buena asistencia pero notas reprobadas en programación?"*
+
+### 🔍 3. Consultas Específicas por Alumno
+- *"Dime el perfil y situación académica de Camila Santander."*
+- *"¿Por qué el estudiante 18231671-6 tiene un riesgo del 78%?"*
+- *"¿Qué asignaturas tiene en riesgo el alumno Leandro Albornoz?"*
+
+### 💡 4. Recomendaciones e Intervención Temprana
+- *"¿Qué medidas de apoyo sugieres para los estudiantes vulnerables del tramo E con baja asistencia?"*
+- *"¿A qué alumnos deberíamos citar a tutorías de refuerzo en Matemáticas esta semana?"*
+
+---
+
+## 5. Arquitectura del Flujo de Datos
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Usuario as Docente / Usuario
+    participant UI as ChatDrawer (React)
+    participant API as Backend (FastAPI)
+    participant PG as PostgreSQL (pgvector)
+    participant LLM as Ollama (Mistral / Llama)
+
+    Usuario->>UI: Escribe pregunta y presiona Enter
+    UI->>UI: Renderiza burbuja de mensaje de usuario
+    UI->>API: POST /rag/stream { question, history, model }
+    
+    rect rgb(240, 248, 255)
+        note over API,PG: Fase de Recuperación (Retrieval)
+        API->>API: Detecta intención (SQL vs. Vectorial)
+        alt Pregunta Cuantitativa / Agregada
+            API->>PG: Consulta SQL directa (COUNT, AVG, ORDER BY)
+        else Pregunta Semántica / Descriptiva
+            API->>LLM: Genera embedding de la pregunta (nomic-embed-text)
+            API->>PG: Búsqueda HNSW por distancia coseno en student_embeddings
+        end
+        PG-->>API: Registros de estudiantes más relevantes
+    end
+
+    rect rgb(245, 255, 245)
+        note over API,LLM: Fase de Generación (Generation & Streaming)
+        API->>LLM: Envía Prompt con Contexto + Historial
+        API-->>UI: Evento SSE 'sources' (IDs de estudiantes recuperados)
+        loop Por cada token generado
+            LLM-->>API: Chunk de texto
+            API-->>UI: Evento SSE 'token' { token: "..." }
+            UI->>UI: Renderiza palabra en pantalla
+        end
+        API-->>UI: Evento SSE 'done'
+    end
 ```
 
 ---
 
-## Indicadores de Estado
+## 6. Resolución de Problemas Comunes
 
-| Indicador | Estado | Significado |
+| Síntoma | Causa Probable | Solución |
 |---|---|---|
-| 🟢 Punto verde | Ollama Online | Todo listo para consultar |
-| 🔴 Punto rojo | Ollama Offline | Inicia Ollama localmente |
-| `X Emb` | X embeddings | Estudiantes indexados para búsqueda |
-| Botón `🔄 Sync` visible | Solo cuando Ollama online | Permite sincronizar nuevos alumnos |
-
----
-
-## Sincronización de Embeddings
-
-Antes de usar el Copilot por primera vez (o cuando se agregan nuevos alumnos), debes sincronizar:
-
-1. Haz clic en **"🔄 Sync"**
-2. Espera el mensaje de confirmación: `✅ Éxito: X nuevos embeddings creados`
-3. Ya puedes hacer consultas
-
-> **Nota:** La sincronización solo procesa alumnos que aún no tienen embedding. Los que ya están indexados se omiten automáticamente.
-
----
-
-## Tipos de Preguntas Soportadas
-
-### 📊 Estadísticas Generales
-
-```
-"¿Cuántos estudiantes hay en total?"
-"¿Cuál es el promedio de asistencia general?"
-"¿Cuál es el promedio de notas de Matemáticas?"
-"¿Cómo está distribuido el riesgo de deserción?"
-```
-
-### 🔴 Riesgo de Deserción
-
-```
-"¿Cuáles son los 5 estudiantes con mayor riesgo?"
-"¿Quiénes tienen el menor riesgo de desertar?"
-"¿Cuántos estudiantes tienen riesgo mayor al 70%?"
-"¿Cuántos tienen riesgo entre 50% y 80%?"
-"¿Cuántos estudiantes son de riesgo crítico?"
-```
-
-### 📅 Asistencia
-
-```
-"¿Quiénes tienen la peor asistencia?"
-"¿Cuáles son los 3 alumnos que más faltan?"
-"¿Quiénes tienen la mayor asistencia?"
-"¿Cuál es el promedio de asistencia?"
-```
-
-### 📝 Rendimiento Académico
-
-```
-"¿Quiénes están reprobando?"
-"¿Cuáles son los alumnos con mejores notas?"
-"¿Quiénes tienen peores promedios en programación?"
-"Dame los 5 con mejor rendimiento general"
-```
-
-### 🔍 Consultas Semánticas Libres
-
-```
-"¿Qué estudiantes de nivel socioeconómico E tienen problemas?"
-"¿Quiénes tienen baja nota en Base de Datos Y baja asistencia?"
-"Busca estudiantes similares a Carlos Riquelme"
-"¿Qué alumno con puntaje de ingreso bajo tiene buen rendimiento?"
-```
-
----
-
-## Interacción con los Resultados
-
-Las respuestas que incluyen estudiantes específicos muestran **badges de fuente** clickeables:
-
-```
-Fuentes consultadas (Contexto):
-[👤 González, Ana (91% riesgo)] [👤 Riquelme, Carlos (88% riesgo)]
-```
-
-> Haz clic en cualquier badge para **navegar directamente al perfil de ese estudiante** en la vista principal.
-
----
-
-## Prerrequisitos Técnicos
-
-Para que el Copilot funcione correctamente:
-
-1. **Ollama instalado** → https://ollama.com/download
-2. **Modelo de embeddings:** `ollama pull nomic-embed-text`
-3. **Modelo LLM (uno de los siguientes):**
-   - `ollama pull mistral-nemo` (recomendado)
-   - `ollama pull llama3.1`
-   - `ollama pull llama3`
-   - `ollama pull mistral`
-4. **Ollama corriendo** en `http://localhost:11434`
-5. **Embeddings sincronizados** (primer uso: clic en 🔄 Sync)
-
----
-
-## Solución de Problemas
-
-| Problema | Causa | Solución |
-|---|---|---|
-| Punto rojo, "Desconectado" | Ollama no está iniciado | Ejecuta `ollama serve` en una terminal |
-| "La base de datos de embeddings está vacía" | Sin embeddings sincronizados | Clic en 🔄 Sync |
-| Respuesta muy lenta (>30s) | LLM local sobrecargado | Usar hardware con GPU o modelo más pequeño |
-| "No se encontró ningún LLM" | Solo hay modelos de embedding | Instalar `ollama pull mistral-nemo` |
-| Respuestas imprecisas | Embeddings desactualizados | Re-sincronizar después de actualizar notas |
+| **Punto rojo: Ollama Offline** | El servicio de Ollama no está corriendo. | Abre una terminal y ejecuta `ollama serve` (o inicia la aplicación Ollama en Windows). |
+| **Error: Modelo no encontrado** | No se ha descargado el modelo LLM configurado. | Ejecuta en terminal: `ollama pull nomic-embed-text` y `ollama pull mistral-nemo`. |
+| **0 embeddings cacheados** | No se ha ejecutado la indexación vectorial inicial. | Haz clic en el botón **"🔄 Sync"** dentro del panel del Copilot y espera la confirmación. |
+| **El asistente no cita alumnos** | La pregunta fue general o teórica. | Formula preguntas específicas sobre la población estudiantil o su rendimiento. |

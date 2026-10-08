@@ -1,50 +1,58 @@
 // src/services/api.js
 const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+const API_KEY = import.meta.env.VITE_API_KEY || "";
 
-// Datos Falsos para desarrollo en la pega
-// src/services/api.js
+// Helper para adjuntar X-API-Key de forma segura en las peticiones
+const getAuthHeaders = (extra = {}) => {
+  const headers = { ...extra };
+  if (API_KEY) {
+    headers["X-API-Key"] = API_KEY;
+  }
+  return headers;
+};
 
+// Control dinámico de modo simulado (Mock) desde variable de entorno
+const USE_MOCK = import.meta.env.VITE_USE_MOCK === "true";
+
+// Datos simulados para desarrollo y testing sin backend
 const MOCK_STUDENTS = [
     { 
         student_id: "18231671-6", 
         first_name: "Leandro", 
         last_name: "Albornoz", 
+        email: "l.albornoz@duocuc.cl",
         socioeconomic_level: "E", 
         entry_score: 698, 
         predicted_risk_score: 0.30,
-        // Nuevos Stats para las barras (0 a 100)
+        risk_factors: ["Vulnerabilidad socioeconómica (Tramo E)", "Rendimiento deficiente en Base de Datos (40 pts)"],
         stats: { math: 85, prog: 90, db: 40, eng: 60, attendance: 75 },
-        skill: "Gunsmith (Handguns)", // Flavor text
         status: "Active"
     },
     { 
-        student_id: "testing", 
-        first_name: "Solid", 
-        last_name: "Snake", 
-        socioeconomic_level: "A", 
+        student_id: "19482103-2", 
+        first_name: "Camila", 
+        last_name: "Santander", 
+        email: "c.santander@duocuc.cl",
+        socioeconomic_level: "D", 
         entry_score: 450, 
-        predicted_risk_score: 0.60,
-        stats: { math: 30, prog: 95, db: 80, eng: 100, attendance: 20 },
-        skill: "CQC Expert",
-        status: "Wounded"
+        predicted_risk_score: 0.78,
+        risk_factors: ["Asistencia crítica (42%)", "Reprobación en Matemáticas (30 pts)", "Puntaje de admisión bajo (450 pts)"],
+        stats: { math: 30, prog: 45, db: 38, eng: 55, attendance: 42 },
+        status: "Active"
     },
     { 
         student_id: "17544371-7", 
         first_name: "María", 
         last_name: "Bahamonde", 
-        socioeconomic_level: "C", 
+        email: "m.bahamonde@duocuc.cl",
+        socioeconomic_level: "B", 
         entry_score: 594, 
-        predicted_risk_score: 0.09,
+        predicted_risk_score: 0.08,
+        risk_factors: ["Rendimiento académico y asistencia estables"],
         stats: { math: 70, prog: 75, db: 90, eng: 80, attendance: 98 },
-        skill: "Medic",
         status: "Active"
     }
-];
-
-// ... resto del archivo igual (getStudents, etc.)
-
-// Cambia a 'false' cuando estés en tu casa con el backend encendido
-const USE_MOCK = false; 
+]; 
 
 export const getStudents = async (search = "") => {
     if (USE_MOCK) {
@@ -65,7 +73,9 @@ export const getStudents = async (search = "") => {
                 params.append("search", search.trim());
             }
             const queryString = params.toString() ? `?${params.toString()}` : "";
-            const response = await fetch(`${API_URL}/students${queryString}`);
+            const response = await fetch(`${API_URL}/students${queryString}`, {
+                headers: getAuthHeaders()
+            });
             if (!response.ok) throw new Error("Error en la red");
             const data = await response.json();
             return data.data || data; 
@@ -83,9 +93,8 @@ export const uploadStudentsExcel = async (file) => {
   try {
     const response = await fetch(`${API_URL}/upload-students`, {
       method: 'POST',
+      headers: getAuthHeaders(),
       body: formData,
-      // OJO: No pongas 'Content-Type': 'application/json' aquí.
-      // El navegador lo pone automático como 'multipart/form-data'
     });
     
     if (!response.ok) throw new Error("Error en la subida");
@@ -98,7 +107,9 @@ export const uploadStudentsExcel = async (file) => {
 
 export const getRagStatus = async () => {
   try {
-    const response = await fetch(`${API_URL}/rag/status`);
+    const response = await fetch(`${API_URL}/rag/status`, {
+      headers: getAuthHeaders()
+    });
     if (!response.ok) throw new Error("Error fetching RAG status");
     return await response.json();
   } catch (error) {
@@ -110,7 +121,8 @@ export const getRagStatus = async () => {
 export const syncRagEmbeddings = async () => {
   try {
     const response = await fetch(`${API_URL}/rag/sync`, {
-      method: 'POST'
+      method: 'POST',
+      headers: getAuthHeaders()
     });
     if (!response.ok) throw new Error("Error syncing embeddings");
     return await response.json();
@@ -124,9 +136,9 @@ export const queryRag = async (question, history = [], model = null) => {
   try {
     const response = await fetch(`${API_URL}/rag/query`, {
       method: 'POST',
-      headers: {
+      headers: getAuthHeaders({
         'Content-Type': 'application/json'
-      },
+      }),
       body: jsonRequestHelper({ question, history, model })
     });
     if (!response.ok) throw new Error("Error querying RAG");
@@ -149,9 +161,9 @@ export const streamRagQuery = async ({
   try {
     const response = await fetch(`${API_URL}/rag/stream`, {
       method: 'POST',
-      headers: {
+      headers: getAuthHeaders({
         'Content-Type': 'application/json'
-      },
+      }),
       body: JSON.stringify({ question, history, model })
     });
 
@@ -213,9 +225,9 @@ export const unloadRagModel = async (model = null) => {
   try {
     const response = await fetch(`${API_URL}/rag/unload-model`, {
       method: 'POST',
-      headers: {
+      headers: getAuthHeaders({
         'Content-Type': 'application/json'
-      },
+      }),
       body: jsonRequestHelper({ model })
     });
     if (!response.ok) throw new Error("Error unloading model");
@@ -229,9 +241,9 @@ export const createStudent = async (studentData) => {
   try {
     const response = await fetch(`${API_URL}/students`, {
       method: 'POST',
-      headers: {
+      headers: getAuthHeaders({
         'Content-Type': 'application/json'
-      },
+      }),
       body: JSON.stringify(studentData)
     });
     if (!response.ok) {
@@ -249,9 +261,9 @@ export const updateStudent = async (studentId, studentData) => {
   try {
     const response = await fetch(`${API_URL}/students/${studentId}`, {
       method: 'PUT',
-      headers: {
+      headers: getAuthHeaders({
         'Content-Type': 'application/json'
-      },
+      }),
       body: JSON.stringify(studentData)
     });
     if (!response.ok) {
@@ -268,7 +280,8 @@ export const updateStudent = async (studentId, studentData) => {
 export const deleteStudent = async (studentId) => {
   try {
     const response = await fetch(`${API_URL}/students/${studentId}`, {
-      method: 'DELETE'
+      method: 'DELETE',
+      headers: getAuthHeaders()
     });
     if (!response.ok) {
       const errData = await response.json();
@@ -292,7 +305,9 @@ export const getDashboardStats = async () => {
     };
   } else {
     try {
-      const response = await fetch(`${API_URL}/admin/dashboard-stats`);
+      const response = await fetch(`${API_URL}/admin/dashboard-stats`, {
+        headers: getAuthHeaders()
+      });
       if (!response.ok) throw new Error("Error fetching dashboard stats");
       return await response.json();
     } catch (error) {

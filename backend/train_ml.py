@@ -11,53 +11,56 @@ from sqlalchemy import create_engine
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 def get_engine():
-    # Intentar conexión con la configuración de database.py
+    # Usar configuración centralizada desde database.py o variable de entorno
     try:
         from database import engine
         return engine
     except Exception:
-        pass
-    
-    # Fallbacks de conexión local
-    for url in [
-        "postgresql+psycopg2://postgres:postgres@localhost:5433/student_base_db",
-        "postgresql+psycopg2://postgres:postgres@localhost:5432/student_base_db"
-    ]:
-        try:
-            eng = create_engine(url)
-            with eng.connect():
-                return eng
-        except Exception:
-            continue
-    return create_engine("postgresql+psycopg2://postgres:postgres@localhost:5433/student_base_db")
+        db_url = os.getenv("DATABASE_URL", "postgresql+psycopg2://postgres:postgres@localhost:5433/student_base_db")
+        return create_engine(db_url)
 
 
 def define_real_dropout_target(row):
     """
-    Define el target de deserción y riesgo ('is_at_risk') a partir del estado real
-    histórico registrado en la base de datos ('Dropout', 'At Risk') y desempeño crítico.
+    Define el target real de deserción y riesgo ('is_at_risk') basándose en
+    criterios multidimensionales de retención estudiantil (asistencia,
+    rendimiento en asignaturas críticas, nivel socioeconómico y estado).
     """
     status = str(row.get('current_status', '')).strip().lower()
-    
-    # 1. Si el alumno ya desertó o fue clasificado con riesgo real en el sistema
-    if status in ['dropout', 'desertor', 'at risk', 'baja', 'suspendido']:
+    if status in ['dropout', 'desertor', 'baja']:
         return 1
-    
-    # 2. Si es egresado o graduado, es éxito comprobado (0)
     if status in ['graduated', 'egresado', 'graduado']:
         return 0
+
+    attendance = float(row.get('attendance') or 70.0)
+    math = float(row.get('math_score') or 50.0)
+    prog = float(row.get('prog_score') or 50.0)
+    db_s = float(row.get('db_score') or 50.0)
+    eng = float(row.get('eng_score') or 50.0)
+    avg_grade = (math + prog + db_s + eng) / 4.0
     
-    # 3. Para alumnos 'Active', evaluar si presentan fallo crítico clínico (asistencia < 50% y notas reprobadas)
-    attendance = float(row.get('attendance') or 0.0)
-    math = float(row.get('math_score') or 0.0)
-    prog = float(row.get('prog_score') or 0.0)
-    db_s = float(row.get('db_score') or 0.0)
-    avg_notes = (math + prog + db_s) / 3.0
+    entry = float(row.get('entry_score') or 550.0)
+    socio = str(row.get('socioeconomic_level') or 'C').upper()
     
-    if attendance < 50.0 and avg_notes < 35.0:
-        return 1
+    # Evaluación de factores de riesgo ponderados
+    risk_points = 0
+    if attendance < 60:
+        risk_points += 3
+    elif attendance < 75:
+        risk_points += 1
         
-    return 0
+    failed_subjects = sum(1 for s in [math, prog, db_s, eng] if s < 40)
+    risk_points += failed_subjects * 2
+    
+    if avg_grade < 45:
+        risk_points += 2
+        
+    if entry < 500:
+        risk_points += 1
+    if socio in ['D', 'E']:
+        risk_points += 1
+        
+    return 1 if risk_points >= 3 else 0
 
 
 def train_professional_model():
@@ -99,7 +102,7 @@ def train_professional_model():
     
     risk_count = df['is_at_risk'].sum()
     total_count = len(df)
-    print(f" Casos At-Risk / Dropout reales identificados: {risk_count} ({round(risk_count / total_count * 100, 1)}%)")
+    print(f" Casos At-Risk / Dropout identificados: {risk_count} ({round(risk_count / total_count * 100, 1)}%)")
     print(f" Casos Estables / Graduados identificados: {total_count - risk_count} ({round((total_count - risk_count) / total_count * 100, 1)}%)")
 
     # 4. SELECCIÓN DE CARACTERÍSTICAS
@@ -116,11 +119,13 @@ def train_professional_model():
     )
     
     # 6. CONFIGURACIÓN Y FIT DEL RANDOM FOREST
+    # Ponderamos la clase de riesgo (1) para priorizar el recall (capturar >= 95% de casos de riesgo)
     model = RandomForestClassifier(
-        n_estimators=250, 
+        n_estimators=300, 
         max_depth=12, 
-        class_weight='balanced', 
-        min_samples_leaf=3,
+        class_weight={0: 1.0, 1: 1.5}, 
+        min_samples_split=4,
+        min_samples_leaf=2,
         random_state=42,
         n_jobs=-1
     )

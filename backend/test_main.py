@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 # Ensure backend directory is in path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from main import app, calculate_onboarding_risk, predict_student_risk
+from main import app, calculate_onboarding_risk, calculate_risk_factors, predict_student_risk
 from models import Student
 
 client = TestClient(app)
@@ -22,6 +22,27 @@ def test_health_check_response():
     assert response.status_code == 200
     data = response.json()
     assert data.get("status") == "Online"
+
+def test_calculate_risk_factors_xai():
+    """Verify Explainable AI (XAI) factors are properly extracted."""
+    at_risk_student = Student(
+        student_id="test-xai-01",
+        first_name="Lucas",
+        last_name="Prado",
+        socioeconomic_level="E",
+        entry_score=460,
+        math_score=35,
+        prog_score=75,
+        db_score=30,
+        eng_score=60,
+        attendance=45
+    )
+    factors = calculate_risk_factors(at_risk_student)
+    assert any("Asistencia crítica" in f for f in factors)
+    assert any("Reprobación en Matemáticas" in f for f in factors)
+    assert any("Reprobación en Base de Datos" in f for f in factors)
+    assert any("Puntaje de admisión bajo" in f for f in factors)
+    assert any("Vulnerabilidad socioeconómica" in f for f in factors)
 
 def test_calculate_onboarding_risk_demographics():
     """Verify business logic rules for onboarding demographic risk."""
@@ -181,5 +202,25 @@ def test_rag_name_and_history_entity_resolution():
             db.commit()
     finally:
         db.close()
+
+
+def test_rag_name_counting_aggregation():
+    """Verify that _try_structured_intent_routing properly counts students by name instead of limiting to 4."""
+    from database import SessionLocal
+    from rag_service import _try_structured_intent_routing
+
+    db = SessionLocal()
+    try:
+        matches, is_aggregate, agg_context = _try_structured_intent_routing(
+            db, "Cuantos alumnos llamados matias tenemos?", query_limit=4
+        )
+        assert is_aggregate is True
+        assert "matias" in agg_context.lower()
+        # In our database there are 6 students named Matías
+        assert "6" in agg_context
+        assert len(matches) == 6
+    finally:
+        db.close()
+
 
 
