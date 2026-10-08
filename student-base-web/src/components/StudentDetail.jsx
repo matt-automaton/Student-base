@@ -1,17 +1,18 @@
 import React from 'react';
 import StatBar from './StatBar';
+import { normalizeText } from '../utils/text';
 import './StudentDetail.css';
 
 const getFactorDetails = (factor) => {
-  const lower = (factor || '').toLowerCase();
-  if (lower.includes('crítica') || lower.includes('reprobación') || lower.includes('crítico')) {
+  const norm = normalizeText(factor);
+  if (norm.includes('critica') || norm.includes('reprobacion') || norm.includes('critico')) {
     return { className: 'xai-tag-risk', icon: '⚠️' };
   }
   if (
-    lower.includes('deficiente') ||
-    lower.includes('baja') ||
-    lower.includes('bajo') ||
-    lower.includes('vulnerabilidad')
+    norm.includes('deficiente') ||
+    norm.includes('baja') ||
+    norm.includes('bajo') ||
+    norm.includes('vulnerabilidad')
   ) {
     return { className: 'xai-tag-warning', icon: '⚡' };
   }
@@ -22,12 +23,12 @@ const StudentDetail = ({ student, onEdit, onDelete }) => {
   if (!student) return <div className="detail-placeholder">Seleccione un alumno de la lista</div>;
 
   const hasCriticalFactor = student.risk_factors?.some(f => {
-    const l = (f || '').toLowerCase();
-    return l.includes('crítica') || l.includes('reprobación') || l.includes('crítico');
+    const norm = normalizeText(f);
+    return norm.includes('critica') || norm.includes('reprobacion') || norm.includes('critico');
   });
   const hasWarningFactor = student.risk_factors?.some(f => {
-    const l = (f || '').toLowerCase();
-    return l.includes('deficiente') || l.includes('baja') || l.includes('bajo') || l.includes('vulnerabilidad');
+    const norm = normalizeText(f);
+    return norm.includes('deficiente') || norm.includes('baja') || norm.includes('bajo') || norm.includes('vulnerabilidad');
   });
 
   const isHighRisk = student.predicted_risk_score >= 0.5 || hasCriticalFactor;
