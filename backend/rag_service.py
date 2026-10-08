@@ -227,7 +227,7 @@ def create_student_summary(db: Session, student: Student) -> str:
         passed_count = len([h for h in history if h[1] == "Aprobado"])
         total_subjects = len(history)
     except Exception:
-        pass
+        db.rollback()
 
     # Fetch daily log aggregates using raw SQL safely
     try:
@@ -241,7 +241,7 @@ def create_student_summary(db: Session, student: Student) -> str:
             total_wifi = log_stats[1] or 0
             total_late = log_stats[2] or 0
     except Exception:
-        pass
+        db.rollback()
 
     summary = (
         f"Perfil Académico del Alumno: {student.first_name} {student.last_name}.\n"
