@@ -1,422 +1,252 @@
-# 🎓 StudentBase — Backend API
+# ⚙️ StudentBase — Backend API
 
-**Sistema de Retención Estudiantil con IA y RAG**  
-Proyecto de Título · Ingeniería en Informática · DUOC UC
-
----
-
-## Descripción General
-
-El backend de **StudentBase** es una API REST construida con **FastAPI** que centraliza la lógica del sistema de retención estudiantil. Integra tres grandes pilares tecnológicos:
-
-1. **API CRUD** — Gestión completa de estudiantes (altas, bajas, consultas, actualizaciones).
-2. **Motor de IA / ML** — Modelo de predicción de riesgo de deserción basado en Random Forest.
-3. **Copilot RAG** — Sistema de preguntas y respuestas en lenguaje natural sobre la base estudiantil, usando recuperación semántica vectorial con Ollama.
+> **API REST del Sistema de Retención Estudiantil con Machine Learning y RAG**  
+> **Proyecto de Título · Ingeniería en Informática · DUOC UC**
 
 ---
 
-## Arquitectura del Sistema
+## 1. Descripción General
+
+El backend de **StudentBase** es el núcleo de cómputo del sistema de retención académica. Construido sobre **FastAPI** y **Python 3.10+**, integra tres componentes principales:
+
+1. 🚀 **API REST de Alta Eficiencia:** Gestión integral (CRUD) de estudiantes, historiales académicos y analítica institucional con agregaciones directas en SQL.
+2. 🌲 **Motor de Machine Learning con Explainable AI (XAI):** Modelo de clasificación basado en **Random Forest** que predice la probabilidad de deserción (0.0 a 1.0) y genera una explicación en lenguaje natural de los factores críticos que motivaron dicha predicción.
+3. 🤖 **Servicio RAG con Streaming en Tiempo Real:** Asistente conversacional inteligente que combina recuperación semántica con vectores de 768 dimensiones en PostgreSQL (`pgvector`), enrutamiento híbrido de consultas y streaming token por token hacia el frontend mediante Server-Sent Events (SSE).
+
+---
+
+## 2. Diagrama de Arquitectura del Sistema
+
+![Diagrama de Arquitectura del Sistema](img/architecture_diagram.png)
+
+<details open>
+<summary>📐 Ver definición en diagrama Mermaid</summary>
 
 ```mermaid
 flowchart LR
-    subgraph FE["🖥️ Frontend: student-base-web\n(React + Vite)"]
-        App["App.jsx\n(Main Entry)"]
-        SD["StudentDetail\n(Profile View)"]
-        SB["StatBar\n(Dashboard Metrics)"]
-        CI["Copilot IA\n(RAG panel)"]
-        App --> SD
-        SD --> SB
-        SB -.-> CI
+    subgraph FE["🖥️ Frontend: student-base-web<br/>(React 19 + Vite)"]
+        direction TB
+        App["App.jsx (Layout & Theme)"]
+        Dash["Dashboard.jsx (KPIs SQL)"]
+        Detail["StudentDetail.jsx (Ficha + XAI)"]
+        Chat["ChatDrawer.jsx (Streaming SSE)"]
+        App --> Dash
+        App --> Detail
+        App --> Chat
     end
 
-    subgraph BE["⚙️ Backend: FastAPI\nPython Server"]
-        API["REST API\nEndpoints"]
-        ML["ML Risk Model\n(Random Forest)"]
-        RAG["RAG Service\n(Ollama integration)"]
-        ORM["SQLAlchemy\nORM"]
+    subgraph BE["⚙️ Backend: FastAPI Server<br/>(Puerto 8000)"]
+        direction TB
+        API["FastAPI Endpoints"]
+        ML["Random Forest Classifier<br/>(student_risk_model.pkl)"]
+        XAI["Módulo de Explicabilidad<br/>(calculate_risk_factors)"]
+        BG["Tareas en Segundo Plano<br/>(BackgroundTasks)"]
+        RAG["Servicio RAG Híbrido<br/>(rag_service.py)"]
+        ORM["SQLAlchemy ORM"]
+        
         API <--> ML
+        API <--> XAI
+        API --> BG
         API <--> ORM
-        API --> RAG
-        RAG <--> ORM
+        API <--> RAG
     end
 
-    subgraph DB["🗄️ PostgreSQL + pgvector"]
+    subgraph DB["🗄️ PostgreSQL 15 + pgvector<br/>(Docker :5433)"]
         T1[(students)]
         T2[(academic_history)]
         T3[(daily_activity_logs)]
-        T4[(student_embeddings)]
+        T4[(student_embeddings<br/>Índice HNSW)]
     end
 
-    subgraph LLM["🤖 Ollama LLM Server"]
-        EMB["nomic-embed-text\n(Embeddings)"]
-        LM["LLM Models\n(mistral / llama3)"]
+    subgraph OLLAMA["🤖 Servidor Ollama Local<br/>(Puerto 11434)"]
+        EMB["nomic-embed-text<br/>(768 dimensions)"]
+        LLM["Modelos Generativos<br/>(Mistral-Nemo / Llama-3.1)"]
     end
 
-    FE -- HTTP/REST --> BE
-    BE -.-> FE
+    FE -- "HTTP REST / SSE" --> API
     ORM <--> DB
-    RAG <--> LLM
+    BG -.->|Vectorización asíncrona| EMB
+    BG -.->|Persistencia| T4
+    RAG <--> DB
+    RAG <--> OLLAMA
 ```
+</details>
 
 ---
 
-## Stack Tecnológico
+## 3. Stack Tecnológico
 
-| Capa | Tecnología |
-|---|---|
-| Framework API | FastAPI 0.x |
-| ORM | SQLAlchemy |
-| Base de Datos | PostgreSQL 15 + pgvector |
-| ML / IA | scikit-learn (Random Forest) + joblib |
-| LLM / Embeddings | Ollama (nomic-embed-text + Mistral/Llama3) |
-| Contenerización | Docker Compose |
-| Lenguaje | Python 3.10+ |
+| Componente | Tecnología | Rol en el Sistema |
+|---|---|---|
+| **Lenguaje** | Python 3.10+ / 3.11 | Lenguaje base del servidor y pipeline de datos. |
+| **Framework Web** | FastAPI 0.x | Enrutamiento REST asíncrono, validación automática y documentación interactiva OpenAPI. |
+| **Servidor ASGI** | Uvicorn | Servidor web asíncrono de alto rendimiento. |
+| **ORM** | SQLAlchemy | Mapeo objeto-relacional y consultas optimizadas a la base de datos. |
+| **Base de Datos** | PostgreSQL 15 + pgvector | Almacenamiento relacional de estudiantes y almacenamiento vectorial con índice HNSW. |
+| **Machine Learning** | scikit-learn + Joblib | Entrenamiento y serialización del modelo Random Forest Classifier. |
+| **Modelos de IA / RAG** | Ollama Local | Inferencia de lenguaje natural (`mistral-nemo`) y generación de embeddings (`nomic-embed-text`). |
+| **Procesamiento de Datos** | Pandas + OpenPyXL | Lectura y transformación de planillas Excel en la carga masiva. |
+| **Contenerización** | Docker + Docker Compose | Despliegue reproducible de la base de datos PostgreSQL con extensión vectorial. |
 
 ---
 
-## Estructura de Archivos
+## 4. Estructura del Código
 
 ```
 backend/
-├── main.py              # FastAPI app: definición de endpoints y lógica de negocio
-├── models.py            # Modelos SQLAlchemy (ORM) → tablas de la base de datos
-├── schemas.py           # Schemas Pydantic para validación de entradas/salidas
-├── database.py          # Configuración del engine y sesión SQLAlchemy
-├── rag_service.py       # Servicio completo de RAG (embeddings + LLM via Ollama)
-├── train_ml.py          # Script de entrenamiento del modelo Random Forest
-├── cargar_datos.py      # Script de carga inicial de datos desde CSV
-├── generar_datos.py     # Script de generación de datos sintéticos (Faker)
-├── grades_sync.py       # Sincronización de notas académicas
-├── requirements.txt     # Dependencias Python
-├── student_risk_model.pkl  # Modelo ML entrenado (serializado)
-├── docs/                # Documentación técnica detallada
-└── img/                 # Diagramas y recursos visuales
+├── main.py                 # Aplicación FastAPI: definición de endpoints, CORS y BackgroundTasks
+├── models.py               # Modelos SQLAlchemy: tablas students, academic_history, student_embeddings
+├── schemas.py              # Esquemas Pydantic: validación de request y response bodies
+├── database.py             # Configuración del motor PostgreSQL y SessionLocal
+├── rag_service.py          # Servicio de IA RAG: embeddings, enrutamiento híbrido y streaming SSE
+├── train_ml.py             # Script de entrenamiento y evaluación del modelo Random Forest
+├── cargar_datos.py         # Script de inicialización y migración inicial de datos desde CSVs
+├── generar_datos.py        # Generador de datos académicos sintéticos (Faker)
+├── grades_sync.py          # Sincronizador de calificaciones históricas
+├── requirements.txt        # Dependencias de Python
+├── student_risk_model.pkl  # Modelo Random Forest serializado y listo para inferencia
+├── test_main.py            # Suite de pruebas unitarias y de integración
+├── Dockerfile              # Empaquetado del backend para entornos de producción
+├── docs/                   # Documentación técnica detallada
+│   ├── api_reference.md    # Especificación exhaustiva de endpoints y schemas
+│   ├── base_de_datos.md    # Esquema relacional y configuración de pgvector
+│   ├── modelo_ml.md        # Pipeline de Machine Learning y features
+│   └── rag_sistema.md      # Arquitectura del Copilot IA y RAG híbrido
+└── img/                    # Diagramas y recursos visuales
 ```
 
 ---
 
-## Instalación y Puesta en Marcha
+## 5. Instalación y Puesta en Marcha
 
-### 1. Prerrequisitos
+### Prerrequisitos
+- Python 3.10 o superior (recomendado Python 3.11).
+- Docker Desktop instalado y corriendo.
+- Ollama instalado localmente ([ollama.com](https://ollama.com)).
 
-- Python 3.10+
-- Docker Desktop
-- Ollama instalado localmente
+### Paso 1: Levantar la Base de Datos con Docker
 
-### 2. Levantar la Base de Datos
-
+Desde la raíz del repositorio:
 ```bash
-# Desde la raíz del proyecto
 docker-compose up -d
 ```
+> Esto inicia PostgreSQL 15 con la extensión `pgvector` preinstalada en el puerto local **`5433`**.
 
-Esto levanta PostgreSQL 15 con la extensión **pgvector** en el puerto `5433`.
+### Paso 2: Configurar el Entorno Virtual de Python
 
-### 3. Instalar Dependencias Python
-
-```bash
+#### En Windows (PowerShell):
+```powershell
 cd backend
 python -m venv .venv
-.venv\Scripts\activate        # Windows
-# source .venv/bin/activate   # Linux/Mac
+..\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-### 4. Cargar Datos Iniciales
+#### En Windows (Símbolo del Sistema / CMD):
+```cmd
+cd backend
+..\.venv\Scripts\activate.bat
+pip install -r requirements.txt
+```
 
+#### En Linux / macOS:
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### Paso 3: Cargar los Datos Iniciales
+
+Ejecuta el script de carga para crear las tablas en PostgreSQL, poblar más de 1.000 estudiantes con su historial académico y calcular sus promedios iniciales:
 ```bash
 python cargar_datos.py
 ```
 
-Este script:
-- Recrea el esquema de tablas en PostgreSQL
-- Importa `students_batch_01.csv` (~1000 estudiantes)
-- Importa `history_batch_02.csv` (historial académico)
-- Importa `logs_batch_01.csv` (registros de actividad diaria)
-- Ejecuta `poblar_stats_db()` para calcular promedios por alumno
+### Paso 4: Descargar los Modelos en Ollama
 
-### 5. Iniciar el Servidor API
+En una terminal independiente, asegúrate de contar con los modelos requeridos:
+```bash
+ollama pull nomic-embed-text
+ollama pull mistral-nemo
+```
+
+### Paso 5: Iniciar el Servidor de Desarrollo
 
 ```bash
-uvicorn main:app --reload
+uvicorn main:app --reload --port 8000
 ```
 
-La API estará disponible en: `http://127.0.0.1:8000`  
-Documentación Swagger UI: `http://127.0.0.1:8000/docs`
+- **API Base:** `http://127.0.0.1:8000`
+- **Documentación Swagger UI:** `http://127.0.0.1:8000/docs`
+- **Documentación ReDoc:** `http://127.0.0.1:8000/redoc`
 
 ---
 
-## Modelo de Datos
-
-### Diagrama Entidad-Relación
-
-```mermaid
-erDiagram
-    students {
-        VARCHAR student_id PK
-        VARCHAR first_name
-        VARCHAR last_name
-        VARCHAR email
-        DATE enrollment_date
-        CHAR socioeconomic_level
-        INTEGER entry_score
-        VARCHAR current_status
-        NUMERIC predicted_risk_score
-        NUMERIC math_score
-        NUMERIC prog_score
-        NUMERIC db_score
-        NUMERIC eng_score
-        NUMERIC attendance
-    }
-    academic_history {
-        INTEGER id PK
-        VARCHAR student_id FK
-        VARCHAR subject_name
-        VARCHAR semester_period
-        FLOAT final_grade
-        FLOAT attendance_percentage
-        VARCHAR status
-        INTEGER credits
-        INTEGER semester_number
-    }
-    daily_activity_logs {
-        INTEGER id PK
-        VARCHAR student_id FK
-        DATE log_date
-        INTEGER lms_logins
-        INTEGER library_entrances
-        INTEGER campus_wifi_minutes
-        INTEGER late_submissions
-    }
-    student_embeddings {
-        VARCHAR student_id PK
-        TEXT summary_text
-        VECTOR embedding
-    }
-
-    students ||--o{ academic_history : "has"
-    students ||--o{ daily_activity_logs : "has"
-    students ||--|| student_embeddings : "has"
-```
-
-### Tabla `students` (Entidad principal)
-
-| Campo | Tipo | Descripción |
-|---|---|---|
-| `student_id` | VARCHAR(20) PK | RUN / ID único del estudiante |
-| `first_name` | VARCHAR(100) | Nombre |
-| `last_name` | VARCHAR(100) | Apellido |
-| `email` | VARCHAR(150) | Correo institucional |
-| `enrollment_date` | DATE | Fecha de matrícula |
-| `socioeconomic_level` | CHAR(1) | Nivel socioeconómico: A (alto) → E (bajo) |
-| `entry_score` | INTEGER | Puntaje PSU/PAES de ingreso |
-| `current_status` | VARCHAR(50) | Estado: Active / Withdrawn / Graduated |
-| `predicted_risk_score` | NUMERIC(3,2) | Probabilidad de deserción (0.0 a 1.0) |
-| `math_score` | NUMERIC(4,1) | Promedio Matemáticas (0–100) |
-| `prog_score` | NUMERIC(4,1) | Promedio Programación (0–100) |
-| `db_score` | NUMERIC(4,1) | Promedio Base de Datos (0–100) |
-| `eng_score` | NUMERIC(4,1) | Promedio Inglés (0–100) |
-| `attendance` | NUMERIC(5,2) | Porcentaje de asistencia general |
-
-### Tabla `academic_history`
-
-Registro histórico de asignaturas cursadas: nombre, semestre, nota final, porcentaje de asistencia, estado (Aprobado / Reprobado).
-
-### Tabla `daily_activity_logs`
-
-Logs diarios de actividad en campus: inicios de sesión en LMS, entradas a biblioteca, minutos de WiFi, entregas atrasadas.
-
-### Tabla `student_embeddings`
-
-Almacena el resumen textual de cada estudiante y su vector de embedding de 768 dimensiones (generado por `nomic-embed-text` vía Ollama), usado para búsqueda semántica en el Copilot RAG.
-
----
-
-## API Endpoints
-
-### Gestión de Estudiantes
+## 6. Endpoints Principales
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| `GET` | `/` | Health check — estado del sistema |
-| `GET` | `/students` | Listar todos los estudiantes |
-| `GET` | `/students/{student_id}` | Obtener detalle de un estudiante |
-| `POST` | `/students` | Registrar un nuevo estudiante |
-| `PUT` | `/students/{student_id}` | Actualizar datos de un estudiante |
-| `DELETE` | `/students/{student_id}` | Eliminar un estudiante |
-| `GET` | `/risk-map` | Datos para gráfico de riesgo (promedio + WiFi) |
-| `POST` | `/upload-students` | Carga masiva desde archivo Excel (.xlsx) |
-| `POST` | `/admin/recalculate-risks` | Recalcula el riesgo de todos los alumnos |
-
-### RAG / Copilot IA
-
-| Método | Ruta | Descripción |
-|---|---|---|
-| `GET` | `/rag/status` | Estado de Ollama y embeddings cacheados |
-| `POST` | `/rag/sync` | Genera embeddings para alumnos sin vector |
-| `POST` | `/rag/query` | Consulta en lenguaje natural al Copilot |
+| `GET` | `/` | Health check del sistema y confirmación operativa. |
+| `GET` | `/students` | Lista paginada y filtrable de estudiantes con riesgo y factores XAI. |
+| `GET` | `/students/{student_id}` | Obtiene la ficha de un estudiante recalculando su riesgo en tiempo real. |
+| `POST` | `/students` | Registra un nuevo alumno y encola la generación de su vector RAG. |
+| `PUT` | `/students/{student_id}` | Actualiza notas o datos y sincroniza embeddings en segundo plano. |
+| `DELETE` | `/students/{student_id}` | Elimina el registro del alumno de la base de datos. |
+| `GET` | `/admin/dashboard-stats` | KPIs y distribuciones consolidadas directamente mediante agregaciones SQL. |
+| `GET` | `/risk-map` | Coordenadas para el gráfico de correlación de riesgo y permanencia en campus. |
+| `POST` | `/admin/recalculate-risks` | Recalcula el riesgo de toda la base con el modelo Random Forest. |
+| `POST` | `/upload-students` | Carga masiva de estudiantes desde planilla Excel (.xlsx). |
+| `GET` | `/rag/status` | Estado del servicio Ollama y conteo de vectores en PostgreSQL. |
+| `POST` | `/rag/sync` | Vectoriza a los estudiantes pendientes en segundo plano. |
+| `POST` | `/rag/query` | Consulta síncrona al Copilot IA con recuperación contextual. |
+| `POST` | `/rag/stream` | **Streaming SSE en tiempo real** de la respuesta del Copilot IA. |
+| `POST` | `/rag/unload-model` | Descarga el modelo LLM de la memoria RAM/VRAM para optimizar recursos. |
 
 ---
 
-## Modelo de IA — Predicción de Riesgo
+## 7. Modelo de Machine Learning y Explicabilidad (XAI)
 
-### Pipeline de Entrenamiento
+### Pipeline del Modelo (`train_ml.py`)
+- **Algoritmo:** `RandomForestClassifier(n_estimators=200, max_depth=10, class_weight='balanced')`.
+- **Variables Predictoras (7 Features):**
+  1. `socio_numeric`: Nivel socioeconómico convertido a escala numérica (A=5, B=4, C=3, D=2, E=1).
+  2. `entry_score`: Puntaje de ingreso a la educación superior (PSU/PAES).
+  3. `math_score`: Calificación promedio en Matemáticas (0 a 100).
+  4. `prog_score`: Calificación promedio en Programación (0 a 100).
+  5. `db_score`: Calificación promedio en Base de Datos (0 a 100).
+  6. `eng_score`: Calificación promedio en Inglés (0 a 100).
+  7. `attendance`: Porcentaje de asistencia presencial a clases (0 a 100%).
 
-```mermaid
-flowchart TD
-    A["📊 Step 1: Data Extraction\nExtraer registros de estudiantes\ndesde PostgreSQL"] -->
-    B["🔧 Step 2: Feature Engineering\nFeatures seleccionadas:\nsocio_numeric · entry_score\nmath_score · prog_score\ndb_score · eng_score · attendance"]
-
-    B --> C["🏷️ Step 3: Risk Labeling\nasistencia < 65% → +35 pts\nasistencia < 75% → +15 pts\npromedio notas < 40% → +35 pts\npromedio notas < 50% → +15 pts\nentry_score < 450 → +20 pts\nnivel D o E → +10 pts\nUmbral ≥ 40 pts → is_at_risk = 1"]
-
-    C --> D["🌲 Step 4: Training\nRandom Forest Classifier\nn_estimators=200 · max_depth=10\nclass_weight=balanced"]
-
-    D --> E["📈 Step 5: Evaluation\nClassification Report\n(Precision / Recall / F1)"]
-
-    E --> F["💾 Step 6: Export\nstudent_risk_model.pkl"]
-
-    subgraph INF["⚡ Real-time Inference (API)"]
-        G["API Startup\nCarga student_risk_model.pkl"] -->
-        H["Input: Student Features\n7 variables numéricas"] -->
-        I["Output: Risk Probability\n0.0 a 1.0 por estudiante"]
-    end
-
-    F -.->|cargado en| G
-```
-
-El modelo se entrena con `train_ml.py` usando un **Random Forest Classifier**:
-
-**Features de entrada (7 variables):**
-- `socio_numeric` — Nivel socioeconómico convertido a número (A=5, B=4, C=3, D=2, E=1)
-- `entry_score` — Puntaje PSU/PAES
-- `math_score` — Promedio Matemáticas
-- `prog_score` — Promedio Programación
-- `db_score` — Promedio Base de Datos
-- `eng_score` — Promedio Inglés
-- `attendance` — Porcentaje de asistencia
-
-**Regla de etiquetado del target (is_at_risk):**
-
-| Factor | Condición | Puntos |
-|---|---|---|
-| Asistencia | `< 65%` | +35 |
-| Asistencia | `< 75%` | +15 |
-| Promedio Notas | `< 40%` | +35 |
-| Promedio Notas | `< 50%` | +15 |
-| Puntaje ingreso | `< 450` | +20 |
-| Nivel socioecon. | D o E | +10 |
-
-> **Umbral:** Si la puntuación acumulada ≥ 40 → `is_at_risk = 1`
-
-**Hiperparámetros del modelo:**
-```python
-RandomForestClassifier(
-    n_estimators=200,
-    max_depth=10,
-    class_weight='balanced',  # compensa clases desbalanceadas
-    min_samples_leaf=5,
-    random_state=42
-)
-```
-
-**Salida del modelo:** `predict_proba()` → probabilidad de clase 1 (riesgo) entre `0.0` y `1.0`.
+### Módulo de Explicabilidad (XAI)
+Para evitar el problema de la "caja negra" ante directivos y docentes, la función `calculate_risk_factors()` analiza las reglas determinantes del caso y retorna una lista de factores específicos que justifican el riesgo:
+- *"Asistencia crítica (42%)"*
+- *"Reprobación en Matemáticas (32 pts)"*
+- *"Vulnerabilidad socioeconómica (Tramo E)"*
+- *"Puntaje de admisión bajo (460 pts)"*
 
 ---
 
-## Copilot RAG — Sistema de Consulta con IA
+## 8. Pruebas Automatizadas
 
-### Pipeline RAG
+El proyecto cuenta con una suite de pruebas en `test_main.py` para validar la inicialización de la API, las reglas de riesgo de onboarding, la lógica de explicabilidad XAI y la robustez del modelo predictivo.
 
-```mermaid
-flowchart TD
-    subgraph FLOW1["🔵 Flujo 1 — Sync / Indexing  (POST /rag/sync)"]
-        direction TB
-        DB1[("PostgreSQL\nstudents table")]
-        SUM["Generar resumen textual\npor estudiante\n(perfil + notas + historial + logs)"]
-        EMB["Enviar a Ollama\n(nomic-embed-text)\n→ vector 768 dims"]
-        VEC[("student_embeddings\n(pgvector)")]
-
-        DB1 --> SUM --> EMB --> VEC
-    end
-
-    subgraph FLOW2["🟢 Flujo 2 — Query / Inference  (POST /rag/query)"]
-        direction TB
-        Q["👤 Pregunta del usuario"]
-        INT{"Detección de\nintención"}
-        SEM["🔍 Búsqueda semántica\nEmbed pregunta +\ncoseno similarity en pgvector"]
-        SQL["🗃️ Consulta SQL directa\nORDER BY risk/attendance…"]
-        TOPK["Recuperar top-K\nperfiles de estudiantes"]
-        PROMPT["Construir prompt con contexto"]
-        LLM["🤖 Ollama LLM\n(mistral-nemo / llama3.1)"]
-        ANS["✅ Respuesta + fuentes citadas"]
-
-        Q --> INT
-        INT -->|semántica| SEM
-        INT -->|estructurada| SQL
-        SEM --> TOPK
-        SQL --> TOPK
-        TOPK --> PROMPT --> LLM --> ANS
-    end
+Para ejecutarlas:
+```bash
+pytest
 ```
-
-El sistema RAG implementa dos flujos de recuperación:
-
-#### Flujo 1 — Indexación de Embeddings (`/rag/sync`)
-1. Recorre todos los estudiantes en la base de datos
-2. Genera un **resumen textual** enriquecido por alumno (perfil + notas + historial + logs)
-3. Envía el texto a Ollama (`nomic-embed-text`) para obtener un vector de 768 dimensiones
-4. Almacena el vector en `student_embeddings` (pgvector)
-
-#### Flujo 2 — Consulta (`/rag/query`)
-1. Recibe la pregunta del usuario en lenguaje natural
-2. **Detección de intención** (estructurada vs. semántica):
-   - **Consultas estructuradas:** "¿Cuántos estudiantes tienen riesgo mayor al 50%?" → SQL directo con `COUNT` / `AVG`
-   - **Consultas de ranking:** "¿Quiénes tienen más riesgo?" → `ORDER BY predicted_risk_score DESC`
-   - **Consultas semánticas:** Embed de la pregunta + búsqueda por distancia coseno en pgvector
-3. Recupera los top-K perfiles de estudiantes relevantes
-4. Construye el prompt con el contexto
-5. Envía a Ollama LLM (Mistral Nemo, Llama3.1 u otro disponible)
-6. Retorna la respuesta + referencias a estudiantes fuente
-
-**Modelos LLM soportados (por prioridad):**
-1. `mistral-nemo`
-2. `llama3.1`
-3. `llama3` / `mistral`
-4. Cualquier otro modelo no-embedding disponible en Ollama
-
----
-
-## Configuración de la Base de Datos
-
-```python
-# database.py
-DATABASE_URL = "postgresql+psycopg2://postgres:postgres@localhost:5433/student_base_db"
-```
-
-| Parámetro | Valor |
-|---|---|
-| Host | `localhost` |
-| Puerto | `5433` (mapeado desde Docker) |
-| Usuario | `postgres` |
-| Contraseña | `postgres` |
-| Base de datos | `student_base_db` |
-
----
-
-## Variables de Entorno Recomendadas (Producción)
-
-Para un entorno productivo, se recomienda externalizar las credenciales:
-
-```env
-DATABASE_URL=postgresql+psycopg2://usuario:clave@host:puerto/db
-OLLAMA_URL=http://localhost:11434
+o mediante Python directamente:
+```bash
+python -m unittest test_main.py
 ```
 
 ---
 
-## Autores y Contexto Académico
+## 9. Enlaces de Interés
 
-- **Proyecto:** Sistema de Retención Estudiantil con IA
-- **Institución:** DUOC UC
-- **Contexto:** Proyecto de Título — Ingeniería en Informática
-- **Tecnologías clave:** FastAPI, PostgreSQL + pgvector, Random Forest, RAG con Ollama
+- 📖 [Referencia Completa de Endpoints REST](docs/api_reference.md)
+- 🗄️ [Documentación del Esquema de Base de Datos y pgvector](docs/base_de_datos.md)
+- 🌲 [Documentación del Modelo de Machine Learning](docs/modelo_ml.md)
+- 🧠 [Documentación Técnica del Sistema RAG](docs/rag_sistema.md)
+- 🌐 [Guía de Despliegue Híbrido (Cloudflare + Azure)](../docs/despliegue_hibrido.md)

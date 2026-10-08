@@ -1,279 +1,157 @@
 # 🖥️ StudentBase Web — Frontend
 
-**Interfaz de Usuario del Sistema de Retención Estudiantil**  
-Proyecto de Título · Ingeniería en Informática · DUOC UC
+> **Sistema de Retención Estudiantil con IA y Analítica Académica**  
+> **Proyecto de Título · Ingeniería en Informática · DUOC UC**
 
 ---
 
-## Descripción General
+## 1. Descripción General
 
-**student-base-web** es la interfaz de usuario del sistema StudentBase, construida con **React 19 + Vite**. Permite a los docentes y coordinadores académicos:
+**student-base-web** es la interfaz de usuario moderna de StudentBase, construida con **React 19 + Vite**. Proporciona a los directivos, docentes y coordinadores académicos una plataforma integral de alerta temprana y retención estudiantil:
 
-- Visualizar el listado completo de estudiantes con sus indicadores de riesgo
-- Ver el perfil detallado de cada alumno (notas, asistencia, nivel socioeconómico)
-- Importar nuevos alumnos desde archivos Excel
-- Interactuar con el **Copilot IA (RAG)** para consultar en lenguaje natural sobre la base estudiantil
+- 📊 **Dashboard Analítico en Tiempo Real:** Visualización agregada a nivel de base de datos de la distribución de riesgo de deserción, asistencia promedio institucional y desempeño por asignatura.
+- 👤 **Ficha Académica Individual con XAI (Explainable AI):** Vista detallada de cada estudiante que incluye sus calificaciones, asistencia, nivel socioeconómico y una lista explícita de **factores de riesgo** que motivaron la predicción del modelo de Machine Learning.
+- ✍️ **Gestión Completa de Estudiantes (CRUD):** Modal accesible para matricular nuevos alumnos, editar calificaciones o datos demográficos, y dar de baja registros con confirmación segura y notificaciones tipo Toast.
+- 📁 **Importación Masiva desde Excel (.xlsx):** Carga rápida de listas completas de estudiantes con recálculo de riesgo y vectorización en segundo plano mediante `BackgroundTasks`.
+- 🤖 **Copilot IA Conversacional (RAG):** Drawer lateral con streaming en tiempo real (Server-Sent Events), selector dinámico de modelos de lenguaje locales (Ollama), historial de diálogo multiturno y citas directas con navegación inmediata a la ficha del alumno.
+- 🌓 **Modo Oscuro / Modo Claro:** Selector de tema visual con persistencia automática en `localStorage`.
 
 ---
 
-## Stack Tecnológico
+## 2. Stack Tecnológico
 
-| Tecnología | Versión | Uso |
+| Capa / Herramienta | Versión | Propósito |
 |---|---|---|
-| React | 19.x | Framework de UI |
-| Vite | 7.x | Build tool y dev server |
-| SWC | 4.x | Compilador rápido (vía @vitejs/plugin-react-swc) |
-| Vanilla CSS | — | Estilos personalizados |
-| Fetch API | nativa | Comunicación con el backend |
+| **React** | 19.x | Biblioteca principal de interfaz de usuario reactiva. |
+| **Vite** | 7.x | Entorno de desarrollo ultrarrápido con Hot Module Replacement (HMR) y empaquetador de producción. |
+| **SWC** | 4.x | Compilador nativo de alto rendimiento (`@vitejs/plugin-react-swc`). |
+| **Vanilla CSS** | CSS3 Moderno | Sistema de diseño basado en variables CSS (`:root` y `[data-theme="dark"]`), flexbox, grid y transiciones fluidas sin dependencias externas pesadas. |
+| **Server-Sent Events (SSE)** | Nativo (Fetch API + ReadableStream) | Streaming en tiempo real de respuestas del asistente de IA palabra por palabra. |
 
 ---
 
-## Arquitectura del Sistema
+## 3. Arquitectura y Estructura del Código
 
-```mermaid
-flowchart LR
-    subgraph FE["🖥️ Frontend: student-base-web\n(React + Vite)"]
-        App["App.jsx\n(Main Entry)"]
-        SD["StudentDetail\n(Profile View)"]
-        SB["StatBar\n(Dashboard Metrics)"]
-        CI["Copilot IA\n(RAG panel)"]
-        App --> SD
-        SD --> SB
-        SB -.-> CI
-    end
+![Diagrama de Arquitectura del Sistema](img/architecture_diagram.png)
 
-    subgraph BE["⚙️ Backend: FastAPI\nPython Server"]
-        API["REST API\nEndpoints"]
-        ML["ML Risk Model\n(Random Forest)"]
-        RAG["RAG Service\n(Ollama integration)"]
-        ORM["SQLAlchemy\nORM"]
-        API <--> ML
-        API <--> ORM
-        API --> RAG
-        RAG <--> ORM
-    end
-
-    subgraph DB["🗄️ PostgreSQL + pgvector"]
-        T1[(students)]
-        T2[(academic_history)]
-        T3[(daily_activity_logs)]
-        T4[(student_embeddings)]
-    end
-
-    subgraph LLM["🤖 Ollama LLM Server"]
-        EMB["nomic-embed-text\n(Embeddings)"]
-        LM["LLM Models\n(mistral / llama3)"]
-    end
-
-    FE -- HTTP/REST --> BE
-    BE -.-> FE
-    ORM <--> DB
-    RAG <--> LLM
-```
-
----
-
-## Estructura de Archivos
+El proyecto está diseñado siguiendo principios de modularidad, alta cohesión y bajo acoplamiento:
 
 ```
 student-base-web/
-├── index.html                    # Entry point HTML
-├── package.json                  # Dependencias y scripts
-├── vite.config.js                # Configuración de Vite
+├── index.html                    # Entrada HTML principal
+├── package.json                  # Dependencias y scripts de Node.js
+├── vite.config.js                # Configuración de compilación de Vite
+├── .env                          # Variables de entorno locales
 ├── src/
-│   ├── main.jsx                  # Bootstrap de React (ReactDOM.render)
-│   ├── App.jsx                   # Componente raíz: lógica principal y layout
-│   ├── App.css                   # Estilos del componente raíz y layout
-│   ├── index.css                 # Estilos globales y reset
-│   ├── components/
-│   │   ├── StudentDetail.jsx     # Tarjeta de detalle de un estudiante
-│   │   ├── StudentDetail.css     # Estilos del detalle
-│   │   └── StatBar.jsx           # Barra de progreso para estadísticas
+│   ├── main.jsx                  # Punto de entrada de React (createRoot)
+│   ├── App.jsx                   # Componente raíz: orquestación de vistas y estado global
+│   ├── App.css                   # Layout general, sidebar y variables de interfaz
+│   ├── index.css                 # Reset CSS y definición de paleta de colores / tokens
+│   ├── components/               # Componentes de interfaz de usuario
+│   │   ├── Dashboard.jsx         # Panel de analítica global con KPIs y métricas
+│   │   ├── Dashboard.css         # Estilos visuales del Dashboard
+│   │   ├── StudentDetail.jsx     # Ficha detallada del estudiante con factores XAI
+│   │   ├── StudentDetail.css     # Estilos de la ficha de estudiante
+│   │   ├── StudentModal.jsx      # Modal de creación y edición de alumnos
+│   │   ├── StudentModal.css      # Estilos del formulario modal
+│   │   ├── StudentList.jsx       # Lista scrollable con renderizado virtualizado
+│   │   ├── ChatDrawer.jsx        # Panel lateral deslizable del Copilot IA
+│   │   ├── StatBar.jsx           # Barras de progreso de notas y asistencia
+│   │   ├── Toast.jsx             # Notificaciones emergentes temporales
+│   │   └── Toast.css             # Estilos de las alertas Toast
+│   ├── hooks/                    # Custom Hooks (Lógica de estado desacoplada)
+│   │   ├── useStudents.js        # Gestión de lista, filtrado, paginación y CRUD
+│   │   ├── useRagChat.js         # Comunicación RAG, streaming SSE y selector de modelos
+│   │   └── useToasts.js          # Cola y temporización de notificaciones visuales
 │   └── services/
-│       └── api.js                # Capa de servicio: llamadas al backend
-├── public/                       # Archivos estáticos
-├── docs/                         # Documentación técnica detallada
-└── img/                          # Diagramas y recursos visuales
+│       └── api.js                # Capa de servicio HTTP hacia la API REST y SSE
+├── docs/                         # Documentación técnica específica del frontend
+│   ├── componentes.md            # Especificación exhaustiva de componentes y hooks
+│   └── copilot_ia.md             # Manual de uso y arquitectura del Copilot IA
+└── public/                       # Recursos estáticos
 ```
 
 ---
 
-## Instalación y Desarrollo
+## 4. Instalación y Puesta en Marcha
 
 ### Prerrequisitos
+- **Node.js:** Versión 18.x o superior.
+- **npm:** Versión 9.x o superior.
+- **Backend StudentBase:** Ejecutándose en `http://127.0.0.1:8000` (ver documentación en `backend/`).
 
-- Node.js 18+
-- npm 9+
-- Backend corriendo en `http://127.0.0.1:8000`
+### Paso 1: Configurar Variables de Entorno
+Crea un archivo `.env` en la raíz de `student-base-web/`:
 
-### Instalar Dependencias
+```env
+# URL base de la API FastAPI
+VITE_API_URL=http://127.0.0.1:8000
+
+# Opcional: true para activar datos simulados sin requerir backend
+VITE_USE_MOCK=false
+```
+
+### Paso 2: Instalar Dependencias
 
 ```bash
 cd student-base-web
 npm install
 ```
 
-### Iniciar Servidor de Desarrollo
+### Paso 3: Iniciar Servidor de Desarrollo
 
 ```bash
 npm run dev
 ```
 
-La aplicación estará disponible en: `http://localhost:5173`
+La aplicación estará disponible de inmediato en: **`http://localhost:5173`**
 
-### Build de Producción
+### Paso 4: Generar Compilado para Producción
 
 ```bash
 npm run build
-# Los archivos compilados quedan en /dist
 ```
+Los archivos optimizados y minificados se generarán en el directorio `dist/`, listos para ser desplegados en cualquier CDN o servicio en la nube (ej: Azure Static Web Apps).
 
 ---
 
-## Componentes Principales
+## 5. Módulos y Funcionalidades Clave
 
-### `App.jsx` — Componente Raíz
+### 5.1 Dashboard Analítico General (`Dashboard.jsx`)
+Permite a las autoridades de la institución monitorear la salud académica global:
+- **KPIs Principales:** Total de estudiantes, Riesgo Promedio, Asistencia Media y Puntaje de Admisión Promedio.
+- **Distribución de Riesgo:** Porcentaje y recuento de alumnos en riesgo Crítico (`≥70%`), Alto (`40-69%`), Medio (`15-39%`) y Bajo (`<15%`).
+- **Correlación Asistencia vs. Riesgo:** Comparación visual directa de la tasa de asistencia para cada nivel de vulnerabilidad.
+- **Desempeño por Materia:** Gráfica de barras que contrasta el promedio en Matemáticas, Programación, Base de Datos e Inglés.
 
-Componente principal que orquesta toda la aplicación. Contiene:
+### 5.2 Ficha de Alumno con Explainable AI (`StudentDetail.jsx`)
+- **Semáforo de Riesgo:** Insignia de alta visibilidad que cataloga al estudiante de forma inmediata según su nivel de probabilidad de deserción calculada por el modelo Random Forest.
+- **Factores de Riesgo Explicables (XAI):** A diferencia de modelos de "caja negra", el sistema entrega una justificación textual comprensible (ej: *"Asistencia crítica (42%)"*, *"Reprobación en Matemáticas (32 pts)"*, *"Vulnerabilidad socioeconómica (Tramo E)"*).
+- **Métricas Visuales (`StatBar.jsx`):** Barras verticales animadas con colores asociados al estado de aprobación.
 
-- **Estado global:** lista de estudiantes, estudiante seleccionado, término de búsqueda, mensajes del Copilot
-- **Lazy rendering:** carga de 50 en 50 estudiantes mediante scroll infinito (`visibleCount`)
-- **Filtrado en memoria:** búsqueda por nombre o RUN usando `useMemo`
-- **Panel del Copilot:** chat de preguntas y respuestas con el RAG
+### 5.3 Gestión de Alumnos en Modal (`StudentModal.jsx`)
+- Modal de alta usabilidad para ingresar nuevos estudiantes o modificar notas de asignaturas.
+- Al guardar, la predicción de riesgo y los vectores semánticos se actualizan automáticamente en el backend.
 
-**Hooks utilizados:**
-| Hook | Uso |
-|---|---|
-| `useState` | Estado del estudiante seleccionado, mensajes del chat, término de búsqueda |
-| `useEffect` | Carga inicial de estudiantes y estado del RAG |
-| `useMemo` | Filtrado y virtualización de la lista de estudiantes |
-| `useCallback` | Handlers de selección y scroll optimizados |
-| `useRef` | Referencia al input de archivo oculto |
-| `memo` | Evita re-renders de `StudentListItem` y `StudentList` |
-
----
-
-### `StudentDetail.jsx` — Tarjeta de Detalle
-
-Muestra el perfil completo del estudiante seleccionado:
-
-- **Encabezado:** nombre, email, badge de riesgo con color semafórico
-- **Perfil socioeconómico:** nivel (A–E) y puntaje de ingreso
-- **Rendimiento académico:** barras verticales (`StatBar`) para Matemáticas, Programación, BBDD, Inglés y Asistencia
-- **Observaciones del sistema:** texto de alerta si riesgo > 50%
-
-**Lógica de colores del badge de riesgo:**
-
-| Rango | Color | Etiqueta |
-|---|---|---|
-| `> 0.6` | 🔴 `#dc3545` | RIESGO CRÍTICO |
-| `0.3 – 0.6` | 🟡 `#ffc107` | RIESGO MEDIO |
-| `< 0.3` | 🟢 `#28a745` | NORMAL |
+### 5.4 Copilot IA con Streaming (`ChatDrawer.jsx`)
+- Panel interactivo con **Server-Sent Events (SSE)** que escribe las respuestas en tiempo real conforme el LLM local las va procesando.
+- Permite seleccionar el modelo de lenguaje de preferencia (`mistral-nemo`, `llama3.1`, etc.) y descargar el anterior de la memoria RAM/VRAM con un solo clic.
+- Genera insignias interactivas de estudiantes citados que, al ser presionadas, navegan directamente al perfil correspondiente.
 
 ---
 
-### `StatBar.jsx` — Barra de Estadística
+## 6. Rendimiento y Buenas Prácticas
 
-Componente genérico reutilizable para visualizar métricas como barras de progreso.
-
-**Props:**
-
-| Prop | Tipo | Default | Descripción |
-|---|---|---|---|
-| `label` | string | — | Etiqueta descriptiva |
-| `value` | number | — | Valor actual |
-| `max` | number | 100 | Valor máximo |
-| `color` | string | `#007bff` | Color de relleno |
-| `vertical` | boolean | false | Orientación de la barra |
-
-**Modos:**
-- **Horizontal** (lista de estudiantes): barra delgada de 6px de alto
-- **Vertical** (detalle del alumno): columna de 150px de alto, rellena de abajo hacia arriba
-
-Incluye transición CSS `height 0.5s ease` para animación suave.
+1. **Lazy Rendering:** La lista de estudiantes carga en bloques de 50 alumnos mediante scroll infinito, permitiendo una experiencia fluida incluso con miles de registros.
+2. **React.memo:** Evita repintados innecesarios en la lista de alumnos cuando solo uno cambia de estado.
+3. **Caché y Filtrado en Memoria (`useMemo`):** La búsqueda por nombre o RUN es instantánea y no sobrecarga la red ni el backend.
+4. **Resiliencia con Modo Mock:** Si el backend o la base de datos se encuentran en mantenimiento, activando `VITE_USE_MOCK=true` es posible continuar navegando y presentando la interfaz con datos de demostración coherentes.
 
 ---
 
-## Capa de Servicio (`api.js`)
+## 7. Enlaces a Documentación Detallada
 
-Centraliza todas las llamadas HTTP al backend:
-
-| Función | Método | Endpoint | Descripción |
-|---|---|---|---|
-| `getStudents()` | GET | `/students` | Lista todos los estudiantes |
-| `uploadStudentsExcel(file)` | POST | `/upload-students` | Carga masiva desde Excel |
-| `getRagStatus()` | GET | `/rag/status` | Estado de Ollama y embeddings |
-| `syncRagEmbeddings()` | POST | `/rag/sync` | Sincronizar embeddings |
-| `queryRag(question)` | POST | `/rag/query` | Consulta al Copilot IA |
-
-**Modo Mock:** El archivo incluye `MOCK_STUDENTS` con datos de prueba y la bandera `USE_MOCK = false` para desarrollo sin backend.
-
-**URL base:** `http://127.0.0.1:8000` (configurable en la constante `API_URL`)
-
----
-
-## Panel Copilot IA (RAG)
-
-El panel lateral del Copilot se activa con el botón **"🤖 Copilot IA (RAG)"** en la barra lateral.
-
-### Funcionalidades:
-1. **Estado en tiempo real:** muestra si Ollama está online, el modelo LLM activo y la cantidad de embeddings cacheados
-2. **Sincronización:** botón "🔄 Sync" para regenerar embeddings cuando hay nuevos alumnos
-3. **Chat conversacional:** historial de mensajes usuario/asistente con scroll
-4. **Fuentes citadas:** cada respuesta incluye badges clickeables de los estudiantes consultados para ir directamente a su perfil
-
-### Flujo de una consulta:
-```
-1. Usuario escribe pregunta y envía
-2. App agrega mensaje al chat (estado local)
-3. queryRag(question) → POST /rag/query
-4. Backend procesa: detecta intención → recupera contexto → LLM genera respuesta
-5. App muestra respuesta + badges de fuentes
-6. Click en badge → selecciona ese estudiante en la lista
-```
-
----
-
-## Optimizaciones de Performance
-
-| Técnica | Implementación |
-|---|---|
-| **Lazy rendering** | Lista virtual con `visibleCount = 50`, carga 50 más al llegar al final |
-| **Memoización** | `React.memo` en `StudentListItem` y `StudentList` evita re-renders |
-| **Filtrado memoizado** | `useMemo` para `filteredStudents` y `visibleStudents` |
-| **Handlers estables** | `useCallback` para `handleSelectStudent` y `handleScroll` |
-| **Animación CSS** | Transiciones en `StatBar` para barras de progreso fluidas |
-
----
-
-## CORS
-
-El frontend corre en `http://localhost:5173`. El backend tiene configurado CORS para permitir peticiones desde esta URL:
-
-```python
-# backend/main.py
-origins = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
-```
-
----
-
-## Scripts Disponibles
-
-```bash
-npm run dev      # Servidor de desarrollo con HMR
-npm run build    # Build de producción en /dist
-npm run preview  # Preview del build de producción
-npm run lint     # Linting con ESLint
-```
-
----
-
-## Autores y Contexto Académico
-
-- **Proyecto:** Sistema de Retención Estudiantil con IA
-- **Institución:** DUOC UC
-- **Contexto:** Proyecto de Título — Ingeniería en Informática
-- **Tecnologías clave:** React 19, Vite 7, RAG Copilot IA integrado
+- 📖 [Documentación Técnica de Componentes y Hooks](docs/componentes.md)
+- 🤖 [Guía de Usuario y Funcionamiento del Copilot IA](docs/copilot_ia.md)
+- 🌐 [Guía de Despliegue Híbrido (Azure + Cloudflare + On-Premise)](../docs/despliegue_hibrido.md)
+- ⚙️ [Documentación del Backend API](../backend/README.md)

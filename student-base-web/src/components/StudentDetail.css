@@ -172,6 +172,12 @@
   color: var(--text-primary);
 }
 
+.observation-box-warning {
+  background: rgba(255, 193, 7, 0.15);
+  border-left: 4px solid #ffc107;
+  color: var(--text-primary);
+}
+
 .detail-actions {
   display: flex;
   gap: 8px;
@@ -213,5 +219,55 @@
   background-color: #dc3545;
   color: white;
   border-color: #dc3545;
+}
+
+/* Estilos de Explicabilidad (XAI) */
+.xai-section {
+  margin-top: 24px;
+}
+
+.xai-section h3 {
+  font-size: 1rem;
+  margin-bottom: 12px;
+  color: var(--text-primary);
+}
+
+.xai-tags-container {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.xai-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  border: 1px solid var(--border-color);
+}
+
+.xai-tag-risk {
+  background-color: rgba(220, 53, 69, 0.1);
+  border-color: rgba(220, 53, 69, 0.3);
+  color: #dc3545;
+}
+
+.xai-tag-warning {
+  background-color: rgba(255, 193, 7, 0.15);
+  border-color: rgba(255, 193, 7, 0.45);
+  color: #b38600;
+}
+
+.xai-tag-normal {
+  background-color: rgba(40, 167, 69, 0.1);
+  border-color: rgba(40, 167, 69, 0.3);
+  color: #28a745;
+}
+
+.xai-tag-bullet {
+  font-size: 0.8rem;
 }
 

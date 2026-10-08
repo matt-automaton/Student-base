@@ -2,13 +2,40 @@ import React from 'react';
 import StatBar from './StatBar';
 import './StudentDetail.css';
 
+const getFactorDetails = (factor) => {
+  const lower = (factor || '').toLowerCase();
+  if (lower.includes('crítica') || lower.includes('reprobación') || lower.includes('crítico')) {
+    return { className: 'xai-tag-risk', icon: '⚠️' };
+  }
+  if (
+    lower.includes('deficiente') ||
+    lower.includes('baja') ||
+    lower.includes('bajo') ||
+    lower.includes('vulnerabilidad')
+  ) {
+    return { className: 'xai-tag-warning', icon: '⚡' };
+  }
+  return { className: 'xai-tag-normal', icon: '✓' };
+};
+
 const StudentDetail = ({ student, onEdit, onDelete }) => {
   if (!student) return <div className="detail-placeholder">Seleccione un alumno de la lista</div>;
 
+  const hasCriticalFactor = student.risk_factors?.some(f => {
+    const l = (f || '').toLowerCase();
+    return l.includes('crítica') || l.includes('reprobación') || l.includes('crítico');
+  });
+  const hasWarningFactor = student.risk_factors?.some(f => {
+    const l = (f || '').toLowerCase();
+    return l.includes('deficiente') || l.includes('baja') || l.includes('bajo') || l.includes('vulnerabilidad');
+  });
+
+  const isHighRisk = student.predicted_risk_score >= 0.5 || hasCriticalFactor;
+  const isModerateRisk = !isHighRisk && (student.predicted_risk_score >= 0.25 || hasWarningFactor);
+
   // Color del semáforo para el encabezado
-  const riskColor = student.predicted_risk_score > 0.6 ? '#dc3545' : (student.predicted_risk_score > 0.3 ? '#ffc107' : '#28a745');
-  const riskLabel = student.predicted_risk_score > 0.6 ? 'RIESGO CRÍTICO' : (student.predicted_risk_score > 0.3 ? 'RIESGO MEDIO' : 'NORMAL');
-  const isHighRisk = student.predicted_risk_score > 0.5;
+  const riskColor = isHighRisk ? '#dc3545' : (isModerateRisk ? '#ffc107' : '#28a745');
+  const riskLabel = isHighRisk ? 'RIESGO CRÍTICO' : (isModerateRisk ? 'RIESGO MEDIO' : 'NORMAL');
 
   return (
     <div className="detail-card">
@@ -70,12 +97,37 @@ const StudentDetail = ({ student, onEdit, onDelete }) => {
 
             <div className="observations-section">
                 <h3>Observaciones del Sistema</h3>
-                <p className={`observation-box ${isHighRisk ? 'observation-box-risk' : 'observation-box-normal'}`}>
+                <p className={`observation-box ${isHighRisk ? 'observation-box-risk' : (isModerateRisk ? 'observation-box-warning' : 'observation-box-normal')}`}>
                     {isHighRisk 
-                        ? "El alumno presenta indicadores de riesgo elevados. Se recomienda agendar una reunión de consejería académica urgente debido a la baja asistencia y rendimiento en asignaturas críticas."
-                        : "El alumno mantiene un desempeño estable. Su asistencia y notas se encuentran dentro de los rangos esperados para la aprobación del semestre."
+                        ? "El estudiante presenta factores de riesgo prioritarios (asistencia crítica y/o asignaturas reprobadas). Se recomienda agendar sesión de consejería académica inmediata."
+                        : (isModerateRisk 
+                            ? "El estudiante mantiene un desempeño global aceptable, pero presenta asignaturas o indicadores en observación que ameritan seguimiento preventivo."
+                            : "El estudiante mantiene un desempeño regular y estable. Su asistencia y calificaciones se encuentran dentro de los rangos esperados.")
                     }
                 </p>
+            </div>
+
+            {/* Diagnóstico de Inteligencia Artificial (XAI - Explainable AI) */}
+            <div className="xai-section">
+                <h3>🔍 Factores Determinantes de Riesgo (XAI)</h3>
+                <div className="xai-tags-container">
+                    {(student.risk_factors && student.risk_factors.length > 0) ? (
+                        student.risk_factors.map((factor, index) => {
+                            const { className, icon } = getFactorDetails(factor);
+                            return (
+                                <span key={index} className={`xai-tag ${className}`}>
+                                    <span className="xai-tag-bullet">{icon}</span>
+                                    {factor}
+                                </span>
+                            );
+                        })
+                    ) : (
+                        <span className="xai-tag xai-tag-normal">
+                            <span className="xai-tag-bullet">✓</span>
+                            Rendimiento académico y asistencia estables
+                        </span>
+                    )}
+                </div>
             </div>
         </div>
 

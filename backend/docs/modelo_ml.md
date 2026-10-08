@@ -86,6 +86,8 @@ train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
 
 ## 5. Proceso de Entrenamiento
 
+![Pipeline de Machine Learning](../img/ml_pipeline_diagram.png)
+
 ```
 1. Conectar a PostgreSQL y extraer tabla students
 2. Mapear socioeconomic_level → socio_numeric

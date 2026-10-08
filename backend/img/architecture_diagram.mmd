@@ -1,38 +1,38 @@
 flowchart LR
-    subgraph FE["🖥️ Frontend: student-base-web\n(React + Vite)"]
-        App["App.jsx\n(Main Entry)"]
-        SD["StudentDetail\n(Profile View)"]
-        SB["StatBar\n(Dashboard Metrics)"]
-        CI["Copilot IA\n(RAG panel)"]
+    subgraph FE["🖥️ Frontend: student-base-web<br/>(React 19 + Vite)"]
+        App["App.jsx<br/>(Main Entry)"]
+        SD["StudentDetail<br/>(Profile View)"]
+        SB["StatBar<br/>(Metrics)"]
+        CI["Copilot IA<br/>(RAG Drawer)"]
         App --> SD
         SD --> SB
         SB -.-> CI
     end
 
-    subgraph BE["⚙️ Backend: FastAPI\nPython Server"]
-        API["REST API\nEndpoints"]
-        ML["ML Risk Model\n(Random Forest)"]
-        RAG["RAG Service\n(Ollama integration)"]
-        ORM["SQLAlchemy\nORM"]
+    subgraph BE["⚙️ Backend: FastAPI Server<br/>(Python 3.11)"]
+        API["REST API<br/>Endpoints"]
+        ML["ML Risk Model<br/>(Random Forest)"]
+        RAG["RAG Service<br/>(Ollama)"]
+        ORM["SQLAlchemy<br/>ORM"]
         API <--> ML
         API <--> ORM
         API --> RAG
         RAG <--> ORM
     end
 
-    subgraph DB["🗄️ PostgreSQL + pgvector"]
+    subgraph DB["🗄️ PostgreSQL 15 + pgvector<br/>(Docker :5433)"]
         T1[(students)]
         T2[(academic_history)]
         T3[(daily_activity_logs)]
-        T4[(student_embeddings)]
+        T4[(student_embeddings<br/>HNSW Index)]
     end
 
-    subgraph LLM["🤖 Ollama LLM Server"]
-        EMB["nomic-embed-text\n(Embeddings)"]
-        LM["LLM Models\n(mistral / llama3)"]
+    subgraph LLM["🤖 Ollama LLM Server<br/>(:11434)"]
+        EMB["nomic-embed-text<br/>(Embeddings 768-d)"]
+        LM["Mistral-Nemo / Llama-3.1<br/>(Generative LLM)"]
     end
 
-    FE -- HTTP/REST --> BE
+    FE -- "HTTP REST / SSE" --> BE
     BE -.-> FE
     ORM <--> DB
     RAG <--> LLM

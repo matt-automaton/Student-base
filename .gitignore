@@ -67,3 +67,20 @@ linux/
 .linux/
 .venv/
 backend/.venv/
+
+# Terraform local state
+**/.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+override.tf
+override.tf.json
+
+# Entornos virtuales con sufijo (linux, win, etc.)
+.*venv*/
+*venv-linux*/
+
+# Variables de entorno locales
+.env.local
+.env.*.local
+
