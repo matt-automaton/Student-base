@@ -357,6 +357,20 @@ def remove_accents(input_str: str) -> str:
     nfkd_form = unicodedata.normalize('NFKD', input_str)
     return "".join([c for c in nfkd_form if not unicodedata.combining(c)])
 
+_UNACCENT_SUPPORTED = None
+
+def is_unaccent_supported(db: Session) -> bool:
+    global _UNACCENT_SUPPORTED
+    if _UNACCENT_SUPPORTED is not None:
+        return _UNACCENT_SUPPORTED
+    try:
+        db.execute(text("SELECT unaccent('test')"))
+        _UNACCENT_SUPPORTED = True
+    except Exception:
+        db.rollback()
+        _UNACCENT_SUPPORTED = False
+    return _UNACCENT_SUPPORTED
+
 def _find_students_by_name_or_history(db: Session, question: str, history: list = None, limit: int = 4):
     """
     Detects if the query or previous conversation history refers to a specific student
@@ -366,10 +380,9 @@ def _find_students_by_name_or_history(db: Session, question: str, history: list 
 
     # Helper for unaccented name filter
     def name_filter(name_str):
-        try:
+        if is_unaccent_supported(db):
             return (func.unaccent(Student.first_name).ilike(f"%{name_str}%")) | (func.unaccent(Student.last_name).ilike(f"%{name_str}%"))
-        except Exception:
-            return (Student.first_name.ilike(f"%{name_str}%")) | (Student.last_name.ilike(f"%{name_str}%"))
+        return (Student.first_name.ilike(f"%{name_str}%")) | (Student.last_name.ilike(f"%{name_str}%"))
 
     # 1. Direct RUT / Student ID search
     rut_matches = re.findall(r'\b\d{7,9}-[\dkK\d]\b|\b\d{7,9}\b', question)
@@ -522,10 +535,9 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
 
     # Safe name filter helper to avoid exceptions if PostgreSQL unaccent extension is missing
     def safe_name_filter(name_str):
-        try:
+        if is_unaccent_supported(db):
             return (func.unaccent(Student.first_name).ilike(f"%{name_str}%")) | (func.unaccent(Student.last_name).ilike(f"%{name_str}%"))
-        except Exception:
-            return (Student.first_name.ilike(f"%{name_str}%")) | (Student.last_name.ilike(f"%{name_str}%"))
+        return (Student.first_name.ilike(f"%{name_str}%")) | (Student.last_name.ilike(f"%{name_str}%"))
 
     name_keywords_list = [
         "apellido", "apellidos", "apellida", "apellidan", "apellidado", "apellidados", 

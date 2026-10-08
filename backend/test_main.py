@@ -221,6 +221,7 @@ def test_rag_name_counting_aggregation():
                     student_id=sid,
                     first_name="Matias",
                     last_name=f"Tester{idx}",
+                    email=f"matias.tester{idx}@duocuc.cl",
                     socioeconomic_level="B",
                     entry_score=600,
                     math_score=70,
@@ -239,12 +240,18 @@ def test_rag_name_counting_aggregation():
         assert "matias" in agg_context.lower()
         assert len(matches) >= len(test_ids)
         assert str(len(matches)) in agg_context
+    except Exception:
+        db.rollback()
+        raise
     finally:
         for sid in test_ids:
-            item = db.query(Student).filter(Student.student_id == sid).first()
-            if item:
-                db.delete(item)
-        db.commit()
+            try:
+                item = db.query(Student).filter(Student.student_id == sid).first()
+                if item:
+                    db.delete(item)
+                db.commit()
+            except Exception:
+                db.rollback()
         db.close()
 
 
