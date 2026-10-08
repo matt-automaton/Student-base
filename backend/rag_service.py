@@ -353,9 +353,32 @@ async def sync_embeddings(db: Session, force_reembed: bool = False):
     return count_synced
 
 def remove_accents(input_str: str) -> str:
+    if not input_str:
+        return ""
     import unicodedata
-    nfkd_form = unicodedata.normalize('NFKD', input_str)
+    nfkd_form = unicodedata.normalize('NFKD', str(input_str))
     return "".join([c for c in nfkd_form if not unicodedata.combining(c)])
+
+def build_accent_insensitive_regex(term: str) -> str:
+    """Creates a regex pattern matching Spanish vowels and ñ regardless of accents/tildes."""
+    vowel_map = {
+        'a': '[aáàäâAÁÀÄÂ]',
+        'e': '[eéèëêEÉÈËÊ]',
+        'i': '[iíìïîIÍÌÏÎ]',
+        'o': '[oóòöôOÓÒÖÔ]',
+        'u': '[uúùüûUÚÙÜÛ]',
+        'n': '[nñNÑ]',
+    }
+    unaccented = remove_accents(term.strip()).lower()
+    parts = []
+    for ch in unaccented:
+        if ch in vowel_map:
+            parts.append(vowel_map[ch])
+        elif ch in r'\.^$*+?{}[]|()':
+            parts.append('\\' + ch)
+        else:
+            parts.append(ch)
+    return "".join(parts)
 
 _UNACCENT_SUPPORTED = None
 
@@ -371,6 +394,39 @@ def is_unaccent_supported(db: Session) -> bool:
         _UNACCENT_SUPPORTED = False
     return _UNACCENT_SUPPORTED
 
+def build_name_filter(db: Session, name_str: str):
+    """
+    Builds a SQLAlchemy filter condition for Student.first_name and Student.last_name
+    that matches regardless of accents/tildes and case.
+    Uses PostgreSQL unaccent if available, otherwise falls back to regex (~*) or term variants.
+    """
+    clean = (name_str or "").strip()
+    if not clean:
+        return None
+    unaccented = remove_accents(clean).lower()
+    if is_unaccent_supported(db):
+        return (
+            (func.unaccent(Student.first_name).ilike(f"%{unaccented}%")) |
+            (func.unaccent(Student.last_name).ilike(f"%{unaccented}%"))
+        )
+    try:
+        bind = db.get_bind()
+        dialect_name = bind.dialect.name if bind else "postgresql"
+    except Exception:
+        dialect_name = "postgresql"
+    if dialect_name == "postgresql":
+        pattern = build_accent_insensitive_regex(clean)
+        return (
+            (Student.first_name.op("~*")(pattern)) |
+            (Student.last_name.op("~*")(pattern))
+        )
+    return (
+        (Student.first_name.ilike(f"%{clean}%")) |
+        (Student.first_name.ilike(f"%{unaccented}%")) |
+        (Student.last_name.ilike(f"%{clean}%")) |
+        (Student.last_name.ilike(f"%{unaccented}%"))
+    )
+
 def _find_students_by_name_or_history(db: Session, question: str, history: list = None, limit: int = 4):
     """
     Detects if the query or previous conversation history refers to a specific student
@@ -380,9 +436,7 @@ def _find_students_by_name_or_history(db: Session, question: str, history: list 
 
     # Helper for unaccented name filter
     def name_filter(name_str):
-        if is_unaccent_supported(db):
-            return (func.unaccent(Student.first_name).ilike(f"%{name_str}%")) | (func.unaccent(Student.last_name).ilike(f"%{name_str}%"))
-        return (Student.first_name.ilike(f"%{name_str}%")) | (Student.last_name.ilike(f"%{name_str}%"))
+        return build_name_filter(db, name_str)
 
     # 1. Direct RUT / Student ID search
     rut_matches = re.findall(r'\b\d{7,9}-[\dkK\d]\b|\b\d{7,9}\b', question)
@@ -535,9 +589,7 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
 
     # Safe name filter helper to avoid exceptions if PostgreSQL unaccent extension is missing
     def safe_name_filter(name_str):
-        if is_unaccent_supported(db):
-            return (func.unaccent(Student.first_name).ilike(f"%{name_str}%")) | (func.unaccent(Student.last_name).ilike(f"%{name_str}%"))
-        return (Student.first_name.ilike(f"%{name_str}%")) | (Student.last_name.ilike(f"%{name_str}%"))
+        return build_name_filter(db, name_str)
 
     name_keywords_list = [
         "apellido", "apellidos", "apellida", "apellidan", "apellidado", "apellidados", 

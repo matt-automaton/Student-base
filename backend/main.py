@@ -287,11 +287,12 @@ def get_students(
         query = db.query(Student)
         if search:
             clean_s = search.strip()
-            query = query.filter(
-                (Student.first_name.ilike(f"%{clean_s}%")) |
-                (Student.last_name.ilike(f"%{clean_s}%")) |
-                (Student.student_id.ilike(f"%{clean_s}%"))
-            )
+            name_filter_cond = rag_service.build_name_filter(db, clean_s)
+            id_filter_cond = Student.student_id.ilike(f"%{clean_s}%")
+            if name_filter_cond is not None:
+                query = query.filter(name_filter_cond | id_filter_cond)
+            else:
+                query = query.filter(id_filter_cond)
         if offset and offset > 0:
             query = query.offset(offset)
         if limit and limit > 0:
