@@ -227,7 +227,7 @@ def create_student_summary(db: Session, student: Student) -> str:
         passed_count = len([h for h in history if h[1] == "Aprobado"])
         total_subjects = len(history)
     except Exception:
-        pass
+        db.rollback()
 
     # Fetch daily log aggregates using raw SQL safely
     try:
@@ -241,7 +241,7 @@ def create_student_summary(db: Session, student: Student) -> str:
             total_wifi = log_stats[1] or 0
             total_late = log_stats[2] or 0
     except Exception:
-        pass
+        db.rollback()
 
     summary = (
         f"Perfil Académico del Alumno: {student.first_name} {student.last_name}.\n"
@@ -357,6 +357,20 @@ def remove_accents(input_str: str) -> str:
     nfkd_form = unicodedata.normalize('NFKD', input_str)
     return "".join([c for c in nfkd_form if not unicodedata.combining(c)])
 
+_UNACCENT_SUPPORTED = None
+
+def is_unaccent_supported(db: Session) -> bool:
+    global _UNACCENT_SUPPORTED
+    if _UNACCENT_SUPPORTED is not None:
+        return _UNACCENT_SUPPORTED
+    try:
+        db.execute(text("SELECT unaccent('test')"))
+        _UNACCENT_SUPPORTED = True
+    except Exception:
+        db.rollback()
+        _UNACCENT_SUPPORTED = False
+    return _UNACCENT_SUPPORTED
+
 def _find_students_by_name_or_history(db: Session, question: str, history: list = None, limit: int = 4):
     """
     Detects if the query or previous conversation history refers to a specific student
@@ -366,10 +380,9 @@ def _find_students_by_name_or_history(db: Session, question: str, history: list 
 
     # Helper for unaccented name filter
     def name_filter(name_str):
-        try:
+        if is_unaccent_supported(db):
             return (func.unaccent(Student.first_name).ilike(f"%{name_str}%")) | (func.unaccent(Student.last_name).ilike(f"%{name_str}%"))
-        except Exception:
-            return (Student.first_name.ilike(f"%{name_str}%")) | (Student.last_name.ilike(f"%{name_str}%"))
+        return (Student.first_name.ilike(f"%{name_str}%")) | (Student.last_name.ilike(f"%{name_str}%"))
 
     # 1. Direct RUT / Student ID search
     rut_matches = re.findall(r'\b\d{7,9}-[\dkK\d]\b|\b\d{7,9}\b', question)
@@ -420,28 +433,37 @@ def _find_students_by_name_or_history(db: Session, question: str, history: list 
                 except Exception:
                     pass
 
-    # 4. Check for single word name matches (excluding pronouns, question words and domain words)
-    stop_words = {
-        "como", "van", "los", "las", "del", "por", "para", "con", "sin", "sobre", "entre",
-        "registros", "diarios", "registro", "diario", "asistencia", "notas", "nota", "promedio",
-        "rendimiento", "riesgo", "alumno", "alumnos", "estudiante", "estudiantes", "soldado",
-        "soldados", "hablame", "cuentame", "dime", "info", "informacion", "perfil", "estado",
-        "cuanto", "cuantos", "cuantas", "tiene", "estan", "esta", "sera", "seria", "todos",
-        "saber", "quiero", "puedes", "decir", "cual", "cuales", "quien", "quienes", "mas", "menos",
-        "sus", "su", "el", "ella", "ellos", "ellas", "este", "esta", "estos", "estas",
-        "ese", "esa", "esos", "esas", "aquel", "aquella", "aquellos", "aquellas", "mismo",
-        "misma", "mismos", "mismas", "dicho", "dicha", "dichos", "dichas", "que", "hace",
-        "hacen", "cada", "uno", "una", "unos", "unas", "otro", "otra", "otros", "otras"
-    }
+    # 4. Check for single word name matches (excluding pronouns, question words, domain words, only if not count or name-filter query)
+    is_count_query = any(kw in q_norm for kw in [
+        "cuanto", "cuantos", "cuanta", "cuantas", "cantidad", "numero", "total", "how many", "count", "number"
+    ])
+    has_name_filter_kw = any(kw in q_norm for kw in [
+        "llamado", "llamados", "llamada", "llamadas", "se llama", "se llaman", "apellidado", "apellidados"
+    ])
 
-    name_candidates = [w for w in words if w not in stop_words and len(w) >= 4]
-    for cand in name_candidates:
-        try:
-            matched = db.query(Student).filter(name_filter(cand)).all()
-            if matched:
-                return matched[:limit]
-        except Exception:
-            pass
+    if not is_count_query and not has_name_filter_kw:
+        stop_words = {
+            "como", "van", "los", "las", "del", "por", "para", "con", "sin", "sobre", "entre",
+            "registros", "diarios", "registro", "diario", "asistencia", "notas", "nota", "promedio",
+            "rendimiento", "riesgo", "alumno", "alumnos", "estudiante", "estudiantes", "soldado",
+            "soldados", "hablame", "cuentame", "dime", "info", "informacion", "perfil", "estado",
+            "cuanto", "cuantos", "cuantas", "tiene", "estan", "esta", "sera", "seria", "todos",
+            "saber", "quiero", "puedes", "decir", "cual", "cuales", "quien", "quienes", "mas", "menos",
+            "sus", "su", "el", "ella", "ellos", "ellas", "este", "esta", "estos", "estas",
+            "ese", "esa", "esos", "esas", "aquel", "aquella", "aquellos", "aquellas", "mismo",
+            "misma", "mismos", "mismas", "dicho", "dicha", "dichos", "dichas", "que", "hace",
+            "hacen", "cada", "uno", "una", "unos", "unas", "otro", "otra", "otros", "otras",
+            "tenemos", "son", "existe", "existen"
+        }
+
+        name_candidates = [w for w in words if w not in stop_words and len(w) >= 4]
+        for cand in name_candidates:
+            try:
+                matched = db.query(Student).filter(name_filter(cand)).all()
+                if matched:
+                    return matched[:limit]
+            except Exception:
+                pass
 
     return None
 
@@ -451,20 +473,32 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
     Returns a tuple: (matches, is_aggregate_query, agg_context)
     If no structured intent is detected, matches will be None.
     """
-    # 0. Check direct entity / student name match or follow-up history coreference first
-    specific_students = _find_students_by_name_or_history(db, question, history, query_limit)
-    if specific_students:
-        matches = []
-        for s in specific_students:
-            emb = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == s.student_id).first()
-            if not emb:
-                summary = create_student_summary(db, s)
-                emb = StudentEmbedding(student_id=s.student_id, summary_text=summary)
-            matches.append((emb, s))
-        return matches, False, ""
-
     q_normalized = remove_accents(question.lower())
     q_clean = re.sub(r'[¿?]', '', q_normalized).strip()
+
+    is_count_query = any(kw in q_clean for kw in [
+        "cuanto", "cuantos", "cuanta", "cuantas", "cantidad", "numero",
+        "total", "how many", "count", "number"
+    ])
+    has_name_filter_kw = any(kw in q_clean for kw in [
+        "llamado", "llamados", "llamada", "llamadas", "se llama", "se llaman",
+        "apellidado", "apellidados"
+    ])
+
+    # 0. Check direct entity / student name match or follow-up history coreference first
+    # If the user is asking to count (e.g. "cuantos alumnos...") or filter by name group ("llamados..."),
+    # do not treat it as a single-entity lookup; let SQL aggregation / Section B handle it.
+    if not (is_count_query and not re.findall(r'\b\d{7,9}-[\dkK\d]\b|\b\d{7,9}\b', question)) and not has_name_filter_kw:
+        specific_students = _find_students_by_name_or_history(db, question, history, query_limit)
+        if specific_students:
+            matches = []
+            for s in specific_students:
+                emb = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == s.student_id).first()
+                if not emb:
+                    summary = create_student_summary(db, s)
+                    emb = StudentEmbedding(student_id=s.student_id, summary_text=summary)
+                matches.append((emb, s))
+            return matches, False, ""
 
     high_risk_keywords = [
         "mas riesgo", "mayor riesgo", "highest risk", "most risk", 
@@ -501,10 +535,9 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
 
     # Safe name filter helper to avoid exceptions if PostgreSQL unaccent extension is missing
     def safe_name_filter(name_str):
-        try:
+        if is_unaccent_supported(db):
             return (func.unaccent(Student.first_name).ilike(f"%{name_str}%")) | (func.unaccent(Student.last_name).ilike(f"%{name_str}%"))
-        except Exception:
-            return (Student.first_name.ilike(f"%{name_str}%")) | (Student.last_name.ilike(f"%{name_str}%"))
+        return (Student.first_name.ilike(f"%{name_str}%")) | (Student.last_name.ilike(f"%{name_str}%"))
 
     name_keywords_list = [
         "apellido", "apellidos", "apellida", "apellidan", "apellidado", "apellidados", 
@@ -512,14 +545,26 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
         "se llama", "se llaman", "se apellida", "se apellidan", "name", "surname"
     ]
     name_stop_words = {
-        "cuantos", "cuantas", "cantidad", "numero", "alumnos", "estudiantes", "de", "hay", 
-        "en", "la", "base", "datos", "del", "el", "los", "las", "un", "una", "con", "sobre", 
-        "por", "al", "que", "se", "apellido", "apellidos", "apellida", "apellidan", 
-        "apellidado", "apellidados", "nombre", "nombres", "llamado", "llamada", "llamados", 
-        "llamadas", "name", "surname"
+        "cuantos", "cuantas", "cuanto", "cuanta", "cantidad", "numero", "alumnos", "alumnas",
+        "estudiantes", "estudiante", "alumno", "alumna", "persona", "personas", "de", "del",
+        "hay", "en", "la", "las", "el", "los", "un", "una", "unos", "unas", "con", "sobre",
+        "por", "al", "que", "se", "apellido", "apellidos", "apellida", "apellidan",
+        "apellidado", "apellidados", "nombre", "nombres", "llamado", "llamada", "llamados",
+        "llamadas", "name", "surname", "tenemos", "tiene", "tienen", "tenia", "son", "es",
+        "existe", "existen", "registrados", "registrado", "registradas", "registrada",
+        "inscritos", "inscritas", "inscrito", "inscrita", "todos", "todas", "entre",
+        "outer", "heaven", "studentbase", "base", "datos",
+        "cual", "cuales", "quien", "quienes", "como", "cuando", "donde", "mas", "menos",
+        "mayor", "menor", "mejor", "peor", "mejores", "peores", "altas", "bajas", "alto", "bajo",
+        "riesgo", "critico", "asistencia", "nota", "notas", "promedio", "promedios",
+        "rendimiento", "desercion", "ramo", "ramos", "materia", "materias", "asignatura", "asignaturas",
+        "curso", "cursos", "apoyo", "tutoria", "tutorias", "ayuda", "urgente",
+        "primer", "primero", "primera", "segundo", "segunda", "ultimo", "ultima", "ultimos", "ultimas",
+        "dime", "hablame", "cuentame", "mostrar", "muestrame", "saber", "lista"
     }
 
-    _name_candidates = [w for w in q_clean.split() if w not in name_stop_words and len(w) > 2]
+    clean_words = [re.sub(r'[^\w]', '', w) for w in q_clean.split()]
+    _name_candidates = [w for w in clean_words if w not in name_stop_words and len(w) > 2]
     _has_name_kw = any(kw in q_clean for kw in name_keywords_list)
     _matching_word_exists = False
     _matched_name_term = ""
@@ -591,20 +636,24 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
         name_match = re.search(r'(?:apellido|apellidos|apellida|apellidan|apellidado|apellidados|nombre|nombres|llamado|llamada|llamados|llamadas|se llama|se llaman|se apellida|se apellidan|name|surname)\s+(?:de\s+)?([a-zA-ZáéíóúÁÉÍÓÚñÑ]+)', q_clean)
         name = name_match.group(1).strip() if name_match else (_matched_name_term or (_name_candidates[0] if len(_name_candidates) > 0 else ""))
         
-        # Strip trailing 's' if singular matches
-        if name.endswith('s') and len(name) > 3:
+        # Only strip plural 's' or 'es' if original name does NOT match in database
+        if name:
             try:
-                if db.query(Student).filter(safe_name_filter(name[:-1])).first() is not None:
-                    name = name[:-1]
+                if db.query(Student).filter(safe_name_filter(name)).first() is None:
+                    if name.endswith('s') and len(name) > 3 and db.query(Student).filter(safe_name_filter(name[:-1])).first() is not None:
+                        name = name[:-1]
+                    elif name.endswith('es') and len(name) > 4 and db.query(Student).filter(safe_name_filter(name[:-2])).first() is not None:
+                        name = name[:-2]
             except Exception:
                 pass
         
         if name:
             matching_students = db.query(Student).filter(safe_name_filter(name)).all()
-            is_count_query = any(kw in q_clean for kw in ["cuantos", "cuantas", "cantidad", "numero", "how many", "count", "number"])
+            student_names_str = ", ".join([f"{s.first_name} {s.last_name}" for s in matching_students])
+            is_count_query = any(kw in q_clean for kw in ["cuantos", "cuantas", "cantidad", "numero", "total", "how many", "count", "number"])
             if is_count_query:
-                agg_context = f"Información del Sistema: Se encontraron {len(matching_students)} estudiantes con el nombre o apellido '{name}' en la base de datos."
-                samples = matching_students[:10]
+                agg_context = f"Información del Sistema: Se encontraron {len(matching_students)} estudiantes con el nombre o apellido '{name}' en la base de datos: {student_names_str}."
+                samples = matching_students[:20]
                 is_aggregate_query = True
             else:
                 is_high_risk = any(kw in q_clean for kw in high_risk_keywords)
@@ -627,13 +676,12 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
                 elif is_best_grades:
                     matching_students.sort(key=lambda s: (s.math_score or 0) + (s.prog_score or 0) + (s.db_score or 0) + (s.eng_score or 0), reverse=True)
 
-                matches = []
-                for student in matching_students[:query_limit]:
-                    emb = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == student.student_id).first()
-                    if not emb:
-                        summary = create_student_summary(db, student)
-                        emb = StudentEmbedding(student_id=student.student_id, summary_text=summary)
-                    matches.append((emb, student))
+                is_list_query = any(kw in q_clean for kw in ["quienes", "cuales", "lista", "todos", "alumnos", "estudiantes", "dime", "mostrar", "muestrame"])
+                effective_limit = max(query_limit, len(matching_students)) if (is_list_query and len(matching_students) <= 20) else query_limit
+
+                agg_context = f"Información del Sistema: Se encontraron {len(matching_students)} estudiantes con el nombre o apellido '{name}' en la base de datos: {student_names_str}."
+                samples = matching_students[:effective_limit]
+                is_aggregate_query = True
         else:
             matches = []
 
@@ -864,13 +912,14 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
         "2. ANÁLISIS CUALITATIVO Y CUANTITATIVO: Analiza las asignaturas con buen rendimiento y aquellas en estado crítico, el comportamiento en campus (asistencia, actividad LMS, conexiones WiFi, entregas a tiempo o atrasadas) y el nivel socioeconómico.\n"
         "3. RECOMENDACIONES Y PLANES DE INTERVENCIÓN: Siempre que un estudiante presente riesgo o ramos descendidos, propón recomendaciones pedagógicas concretas (ej. tutorías focalizadas, alertas tempranas, acompañamiento psicopedagógico o entrevistas con dirección de carrera).\n"
         "4. EXHAUSTIVIDAD EN CONSULTAS GRUPALES: Si te piden listas de estudiantes, resume a todos los que cumplan la condición en el contexto y concluye con una síntesis comparativa global.\n"
-        "5. FORMATO MARKDOWN IMPECABLE: Emplea títulos claros, viñetas elegantes para cifras clave y párrafos fluidos y bien articulados."
+        "5. FORMATO MARKDOWN IMPECABLE: Emplea títulos claros, viñetas elegantes para cifras clave y párrafos fluidos y bien articulados.\n"
+        "6. GESTIÓN MULTITURNO E INDEPENDENCIA DE CONSULTAS: Cada pregunta del usuario en el chat puede consultar por un estudiante, género o grupo completamente distinto (por ejemplo, preguntar primero por 'Fernando' y luego por 'Fernanda', o por diferentes asignaturas o riesgos). Trata cada consulta con los datos vigentes provistos sin mezclar con los nombres anteriores. NUNCA asumas que una nueva pregunta sobre un nombre distinto es una corrección ni que hubo un error previo; jamás te disculpes ni digas 'Tienes razón, hay un error' o 'hay errores en la tabla anterior' a menos que el usuario explícitamente afirme que cometiste una equivocación. Responde de forma directa, certera y concisa a la pregunta actual utilizando el contexto provisto para dicha pregunta."
     )
     
     user_prompt = (
-        f"Contexto de Estudiantes:\n{context_str}\n\n"
-        f"Pregunta del Usuario: {question}\n\n"
-        f"Respuesta analítica:"
+        f"[Información del Sistema para esta consulta]:\n{context_str}\n\n"
+        f"Pregunta actual del Usuario: {question}\n\n"
+        f"Respuesta directa a la pregunta actual:"
     )
     
     # 4. Generate answer from LLM
@@ -1035,13 +1084,14 @@ async def stream_rag_copilot(
         "2. ANÁLISIS CUALITATIVO Y CUANTITATIVO: Analiza las asignaturas con buen rendimiento y aquellas en estado crítico, el comportamiento en campus (asistencia, actividad LMS, conexiones WiFi, entregas a tiempo o atrasadas) y el nivel socioeconómico.\n"
         "3. RECOMENDACIONES Y PLANES DE INTERVENCIÓN: Siempre que un estudiante presente riesgo o ramos descendidos, propón recomendaciones pedagógicas concretas (ej. tutorías focalizadas, alertas tempranas, acompañamiento psicopedagógico o entrevistas con dirección de carrera).\n"
         "4. EXHAUSTIVIDAD EN CONSULTAS GRUPALES: Si te piden listas de estudiantes, resume a todos los que cumplan la condición en el contexto y concluye con una síntesis comparativa global.\n"
-        "5. FORMATO MARKDOWN IMPECABLE: Emplea títulos claros, viñetas elegantes para cifras clave y párrafos fluidos y bien articulados."
+        "5. FORMATO MARKDOWN IMPECABLE: Emplea títulos claros, viñetas elegantes para cifras clave y párrafos fluidos y bien articulados.\n"
+        "6. GESTIÓN MULTITURNO E INDEPENDENCIA DE CONSULTAS: Cada pregunta del usuario en el chat puede consultar por un estudiante, género o grupo completamente distinto (por ejemplo, preguntar primero por 'Fernando' y luego por 'Fernanda', o por diferentes asignaturas o riesgos). Trata cada consulta con los datos vigentes provistos sin mezclar con los nombres anteriores. NUNCA asumas que una nueva pregunta sobre un nombre distinto es una corrección ni que hubo un error previo; jamás te disculpes ni digas 'Tienes razón, hay un error' o 'hay errores en la tabla anterior' a menos que el usuario explícitamente afirme que cometiste una equivocación. Responde de forma directa, certera y concisa a la pregunta actual utilizando el contexto provisto para dicha pregunta."
     )
 
     user_prompt = (
-        f"Contexto de Estudiantes:\n{context_str}\n\n"
-        f"Pregunta del Usuario: {question}\n\n"
-        f"Respuesta analítica:"
+        f"[Información del Sistema para esta consulta]:\n{context_str}\n\n"
+        f"Pregunta actual del Usuario: {question}\n\n"
+        f"Respuesta directa a la pregunta actual:"
     )
 
     messages_for_llm = [{"role": "system", "content": system_prompt}]

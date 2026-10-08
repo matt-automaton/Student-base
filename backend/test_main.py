@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 # Ensure backend directory is in path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from main import app, calculate_onboarding_risk, predict_student_risk
+from main import app, calculate_onboarding_risk, calculate_risk_factors, predict_student_risk
 from models import Student
 
 client = TestClient(app)
@@ -22,6 +22,27 @@ def test_health_check_response():
     assert response.status_code == 200
     data = response.json()
     assert data.get("status") == "Online"
+
+def test_calculate_risk_factors_xai():
+    """Verify Explainable AI (XAI) factors are properly extracted."""
+    at_risk_student = Student(
+        student_id="test-xai-01",
+        first_name="Lucas",
+        last_name="Prado",
+        socioeconomic_level="E",
+        entry_score=460,
+        math_score=35,
+        prog_score=75,
+        db_score=30,
+        eng_score=60,
+        attendance=45
+    )
+    factors = calculate_risk_factors(at_risk_student)
+    assert any("Asistencia crítica" in f for f in factors)
+    assert any("Reprobación en Matemáticas" in f for f in factors)
+    assert any("Reprobación en Base de Datos" in f for f in factors)
+    assert any("Puntaje de admisión bajo" in f for f in factors)
+    assert any("Vulnerabilidad socioeconómica" in f for f in factors)
 
 def test_calculate_onboarding_risk_demographics():
     """Verify business logic rules for onboarding demographic risk."""
@@ -181,5 +202,58 @@ def test_rag_name_and_history_entity_resolution():
             db.commit()
     finally:
         db.close()
+
+
+def test_rag_name_counting_aggregation():
+    """Verify that _try_structured_intent_routing properly counts students by name instead of limiting to 4."""
+    from database import SessionLocal
+    from models import Student
+    from rag_service import _try_structured_intent_routing
+
+    db = SessionLocal()
+    test_ids = ["test-matias-01", "test-matias-02"]
+    try:
+        # Create isolated test students to guarantee independence from database seeding in CI
+        for idx, sid in enumerate(test_ids):
+            existing = db.query(Student).filter(Student.student_id == sid).first()
+            if not existing:
+                db.add(Student(
+                    student_id=sid,
+                    first_name="Matias",
+                    last_name=f"Tester{idx}",
+                    email=f"matias.tester{idx}@duocuc.cl",
+                    socioeconomic_level="B",
+                    entry_score=600,
+                    math_score=70,
+                    prog_score=70,
+                    db_score=70,
+                    eng_score=70,
+                    attendance=80,
+                    predicted_risk_score=0.15
+                ))
+        db.commit()
+
+        matches, is_aggregate, agg_context = _try_structured_intent_routing(
+            db, "Cuantos alumnos llamados matias tenemos?", query_limit=4
+        )
+        assert is_aggregate is True
+        assert "matias" in agg_context.lower()
+        assert len(matches) >= len(test_ids)
+        assert str(len(matches)) in agg_context
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        for sid in test_ids:
+            try:
+                item = db.query(Student).filter(Student.student_id == sid).first()
+                if item:
+                    db.delete(item)
+                db.commit()
+            except Exception:
+                db.rollback()
+        db.close()
+
+
 
 

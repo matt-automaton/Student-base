@@ -46,6 +46,7 @@ class StudentResponseSchema(BaseModel):
     socioeconomic_level: str
     entry_score: int
     predicted_risk_score: float = 0.0
+    risk_factors: Optional[List[str]] = []
     stats: StudentStatsSchema
 
     class Config:

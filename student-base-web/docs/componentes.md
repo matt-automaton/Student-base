@@ -1,239 +1,184 @@
-# Componentes React — Documentación Técnica
+# 🧩 Componentes React — Documentación Técnica
 
-## Arquitectura de Componentes
-
-```
-App (raíz)
-├── Sidebar
-│   ├── [Header] Título + Subtítulo
-│   ├── [Actions] Botones: Nuevo Alumno, Importar Excel, Copilot IA
-│   ├── [Search] Input de búsqueda
-│   └── StudentList
-│       └── StudentListItem (×N, memoizado)
-├── MainContent
-│   └── StudentDetail
-│       ├── [Header] Nombre + Badge de Riesgo
-│       ├── [Col 1] Avatar + Perfil Socioeconómico
-│       └── [Col 2] StatBar (×5) + Observaciones
-└── CopilotPanel (condicional)
-    ├── [Header] Título + Botón cerrar
-    ├── [StatusBar] Ollama status + Botón Sync
-    ├── [Messages] Chat history
-    │   └── ChatMessage (user / assistant, con sources)
-    └── [Input] Form de pregunta
-```
+> **Proyecto:** StudentBase — Sistema de Retención Estudiantil con IA  
+> **Módulo:** `student-base-web` (Frontend React 19 + Vite)  
+> **Propósito:** Documento de referencia de la jerarquía de componentes, hooks personalizados y flujo de datos de la interfaz de usuario.
 
 ---
 
-## `App.jsx`
+## 1. Arquitectura General del Frontend
 
-### Estado (useState)
+El frontend está estructurado bajo un patrón de **separación de responsabilidades (Separation of Concerns)**:
+- **Componentes de Presentación e Interacción:** Ubicados en `src/components/`, se encargan del renderizado, estilos y captura de eventos.
+- **Lógica de Negocio y Estado Reutilizable (Custom Hooks):** Ubicados en `src/hooks/`, desacoplan la gestión de estado de la vista (`useStudents`, `useRagChat`, `useToasts`).
+- **Capa de Comunicación HTTP (API Services):** Ubicada en `src/services/api.js`, encapsula todas las llamadas REST y Server-Sent Events (SSE) hacia el backend FastAPI.
 
-| Estado | Tipo | Descripción |
-|---|---|---|
-| `students` | `Student[]` | Lista completa de estudiantes cargados del backend |
-| `selectedId` | `string \| null` | ID del estudiante actualmente seleccionado |
-| `searchTerm` | `string` | Texto del input de búsqueda |
-| `visibleCount` | `number` | Cantidad de ítems renderizados (lazy loading, inicia en 50) |
-| `showCopilot` | `boolean` | Visibilidad del panel del Copilot RAG |
-| `copilotStatus` | `object \| null` | Estado del sistema Ollama (online/offline, modelos, embeddings) |
-| `chatMessages` | `Message[]` | Historial de mensajes del chat del Copilot |
-| `queryInput` | `string` | Texto del input del chat |
-| `queryLoading` | `boolean` | Estado de carga mientras el LLM genera respuesta |
-| `syncingEmbeddings` | `boolean` | Estado del botón de sincronización |
-
-### Valores Derivados (useMemo)
-
-| Valor | Derivado de | Descripción |
-|---|---|---|
-| `filteredStudents` | `students`, `searchTerm` | Estudiantes filtrados por nombre o RUN |
-| `visibleStudents` | `filteredStudents`, `visibleCount` | Slice visible para lazy rendering |
-| `selectedStudent` | `students`, `selectedId` | Objeto estudiante seleccionado |
-
-### Handlers (useCallback)
-
-| Handler | Descripción |
-|---|---|
-| `handleSelectStudent(id)` | Actualiza `selectedId` |
-| `handleScroll(e)` | Incrementa `visibleCount` al llegar al final de la lista |
-| `handleFileUpload(e)` | Lee archivo Excel, llama a `uploadStudentsExcel()`, recarga lista |
-| `handleSyncEmbeddings()` | Llama a `syncRagEmbeddings()`, actualiza estado del Copilot |
-| `handleSendQuery(e)` | Envía pregunta al Copilot RAG, actualiza historial de mensajes |
-
----
-
-## `StudentListItem` (memo)
-
-Ítem individual de la lista de estudiantes. Memoizado con `React.memo` para evitar re-renders innecesarios cuando el estudiante no está seleccionado.
-
-### Props
-
-| Prop | Tipo | Descripción |
-|---|---|---|
-| `s` | `Student` | Datos del estudiante |
-| `isSelected` | `boolean` | Si este ítem está activo |
-| `onClick` | `() => void` | Handler de selección |
-
-### Renderizado
-
-- **Nombre:** apellido, nombre (formato estándar chileno)
-- **Badge ⚠ RIESGO:** visible solo si `predicted_risk_score > 0.5`
-- **StatBar:** barra horizontal de asistencia (color `#6c757d`)
-
----
-
-## `StudentList` (memo)
-
-Contenedor scrollable de la lista de estudiantes. Memoizado con `React.memo`.
-
-### Props
-
-| Prop | Tipo | Descripción |
-|---|---|---|
-| `visibleStudents` | `Student[]` | Slice visible de estudiantes |
-| `selectedId` | `string` | ID del seleccionado (para clase CSS `selected`) |
-| `onSelect` | `(id: string) => void` | Callback de selección |
-| `onScroll` | `(e) => void` | Callback de scroll para lazy loading |
-
----
-
-## `StudentDetail.jsx`
-
-Muestra el perfil completo del estudiante seleccionado.
-
-### Props
-
-| Prop | Tipo | Descripción |
-|---|---|---|
-| `student` | `Student \| undefined` | Datos del estudiante a mostrar |
-
-### Lógica de Riesgo
-
-```javascript
-const riskColor = student.predicted_risk_score > 0.6 
-  ? '#dc3545'   // Rojo  - Riesgo Crítico
-  : student.predicted_risk_score > 0.3 
-    ? '#ffc107'   // Amarillo - Riesgo Medio
-    : '#28a745';  // Verde  - Normal
-
-const riskLabel = // Texto del badge basado en los mismos umbrales
-
-const isHighRisk = student.predicted_risk_score > 0.5;
-// Controla el texto de las observaciones del sistema
-```
-
-### Estructura Visual
+### Jerarquía de Componentes
 
 ```
-┌──────────────────────────────────────────┐
-│ Nombre Apellido          [RIESGO CRÍTICO] │
-│ email • ID                  Prob: XX%     │
-├───────────────┬──────────────────────────┤
-│  Avatar 🎓    │  Rendimiento por          │
-│               │  Asignatura               │
-│  PERFIL       │  ████ Mat   75%           │
-│  Nivel C      │  ██   Prog  40%           │
-│  Puntaje: 550 │  ███  BBDD  55%           │
-│               │  ████ Ing   65%           │
-│               │  █████ Asist 90%          │
-│               │                          │
-│               │  Observaciones del sist. │
-│               │  "El alumno presenta..." │
-└───────────────┴──────────────────────────┘
+App (Raíz - Layout & Orquestación)
+├── ToastContainer (Notificaciones flotantes globales)
+├── Sidebar (Barra de navegación y gestión)
+│   ├── SidebarHeader (Título + Toggle Modo Oscuro / Claro)
+│   ├── SidebarActions
+│   │   ├── Botón "+ Nuevo Alumno" (Abre StudentModal en modo 'create')
+│   │   ├── Botón "Importar Excel" (Input tipo file oculto para carga masiva)
+│   │   ├── Botón "Dashboard General" (Alterna vista entre Detalle y Métricas)
+│   │   └── Botón "Copilot IA (RAG)" (Abre ChatDrawer lateral)
+│   ├── SearchInput (Filtrado en memoria por Nombre o RUT)
+│   └── StudentList (Contenedor virtualizado con scroll infinito)
+│       └── StudentListItem (×N, memoizado para alta eficiencia)
+├── MainContent (Área de Trabajo Principal)
+│   ├── Dashboard (Vista analítica: KPIs, Distribución de Riesgo, Desempeño por Materia)
+│   └── StudentDetail (Ficha individual: Datos demográficos, XAI Factores de Riesgo, Acciones)
+│       └── StatBar (×5, Barras de rendimiento y asistencia con animación CSS)
+├── ChatDrawer (Drawer lateral: Chat RAG con Streaming SSE, Selector de Modelos y Citas)
+└── StudentModal (Modal accesible para Crear y Editar Alumnos con validación)
 ```
 
 ---
 
-## `StatBar.jsx`
+## 2. Componente Raíz: `App.jsx`
 
-Componente genérico de barra de progreso.
+`App.jsx` actúa como el orquestador principal. Centraliza los hooks de estado y coordina la interacción entre el Sidebar, el contenido principal (Detalle vs. Dashboard) y los paneles emergentes (Modal y ChatDrawer).
 
-### Props
+### Estados Principales
 
+| Estado | Tipo | Valor Inicial | Descripción |
+|---|---|---|---|
+| `viewMode` | `'student' \| 'dashboard'` | `'student'` | Controla si se visualiza la ficha del alumno o el panel de métricas globales. |
+| `darkMode` | `boolean` | `localStorage('theme') === 'dark'` | Controla el tema visual activo (`light` / `dark`), persistido en el navegador. |
+
+### Efectos y Persistencia
+- **Tema Visual (`useEffect`):** Aplica el atributo `data-theme="dark"` o `data-theme="light"` en `document.documentElement` y almacena la preferencia en `localStorage`.
+
+---
+
+## 3. Custom Hooks (Lógica de Estado Desacoplada)
+
+### 3.1 `useStudents(toastsHook)` (`src/hooks/useStudents.js`)
+
+Centraliza la carga, filtrado, paginación virtual (scroll infinito) y operaciones CRUD de los estudiantes.
+
+**Valores y Funciones Retornadas:**
+- `students`: Lista completa de alumnos obtenidos de la API (`getStudents`).
+- `loading`: Booleano que indica si la carga inicial está en curso.
+- `selectedId`: ID del alumno seleccionado actualmente.
+- `searchTerm`: Cadena de texto para filtrar alumnos por nombre, apellido o RUN.
+- `visibleStudents`: Arreglo memoizado (`useMemo`) con los primeros `visibleCount` estudiantes filtrados.
+- `selectedStudent`: Objeto completo del estudiante seleccionado.
+- `showModal` / `modalMode` / `editingStudentData`: Control de apertura del modal (`'create'` o `'edit'`).
+- `openCreateModal()` / `openEditModal(student)`: Abre el modal configurando los valores iniciales.
+- `handleSaveStudent(formData)`: Llama a `createStudent` o `updateStudent`, actualiza el estado local y notifica mediante toast.
+- `handleDelete(studentId)`: Solicita confirmación y ejecuta `deleteStudent(studentId)`.
+- `handleExcelUpload(file)`: Envía el archivo `.xlsx` a `/upload-students` y refresca el listado.
+
+### 3.2 `useRagChat(toastsHook)` (`src/hooks/useRagChat.js`)
+
+Controla el estado del asistente Copilot IA, la comunicación con Ollama, el historial de conversación multiturno y el streaming SSE.
+
+**Valores y Funciones Retornadas:**
+- `showCopilot`: Visibilidad del drawer lateral de chat.
+- `copilotStatus`: Objeto con el estado de Ollama (`Online`/`Offline`), modelos disponibles y total de embeddings indexados.
+- `availableLlmModels`: Lista de modelos LLM detectados en Ollama (filtrando modelos de embeddings).
+- `selectedModel`: Modelo actualmente seleccionado por el usuario.
+- `chatMessages`: Historial de mensajes (`{ role: 'user' | 'assistant', text, sources, error }`).
+- `queryLoading`: Booleano que indica si el LLM está respondiendo.
+- `syncingEmbeddings`: Booleano que indica si hay una sincronización vectorial en progreso.
+- `handleSyncEmbeddings()`: Dispara la vectorización masiva (`/rag/sync`).
+- `handleModelChange(newModel)`: Cambia el modelo y solicita al backend descargar el anterior de la memoria RAM/VRAM (`/rag/unload-model`).
+- `handleSendMessage(question)`: Inicia el streaming en tiempo real vía `streamRagQuery`.
+- `handleClearChat()`: Reinicia la conversación al saludo inicial.
+
+### 3.3 `useToasts()` (`src/hooks/useToasts.js`)
+
+Sistema ligero de notificaciones contextuales tipo Toast.
+- `toasts`: Arreglo de toasts activos (`{ id, message, type: 'success' | 'error' | 'info' }`).
+- `addToast(message, type, duration = 4000)`: Agrega una nueva notificación y programa su auto-cierre.
+- `removeToast(id)`: Remueve manualmente una notificación por su ID.
+
+---
+
+## 4. Detalle de Componentes de Presentación
+
+### 4.1 `Dashboard.jsx` (`src/components/Dashboard.jsx`)
+
+Panel analítico para directivos y coordinadores que resume el estado académico institucional en tiempo real.
+- **Consumo de datos:** Llama al endpoint optimizado `GET /admin/dashboard-stats`.
+- **Métricas Clave (KPI Cards):**
+  - Total de alumnos matriculados.
+  - Tasa promedio de riesgo de deserción (%).
+  - Asistencia promedio institucional (%).
+  - Puntaje promedio de ingreso (PAES/PSU).
+- **Gráficos y Distribuciones:**
+  - **Distribución de Riesgo:** Desglose en 4 categorías (Crítico `≥70%`, Alto `40-69%`, Medio `15-39%`, Bajo `<15%`).
+  - **Correlación Asistencia vs. Riesgo:** Comparativa del promedio de asistencia para cada nivel de riesgo.
+  - **Rendimiento por Asignatura:** Barras comparativas para Matemáticas, Programación, Base de Datos e Inglés.
+
+### 4.2 `StudentDetail.jsx` (`src/components/StudentDetail.jsx`)
+
+Ficha técnica completa del estudiante seleccionado.
+
+**Props:**
+| Prop | Tipo | Obligatorio | Descripción |
+|---|---|---|---|
+| `student` | `object \| null` | Sí | Objeto del estudiante con sus notas, riesgo y factores XAI. |
+| `onEdit` | `(student) => void` | Sí | Callback para abrir el formulario de edición. |
+| `onDelete` | `(studentId) => void` | Sí | Callback para solicitar la eliminación del estudiante. |
+
+**Secciones de la Ficha:**
+1. **Cabecera:** Nombre completo, RUN, correo electrónico institucional y badge de riesgo semafórico:
+   - 🔴 **Riesgo Crítico:** `predicted_risk_score >= 0.70`
+   - 🟠 **Riesgo Alto:** `0.40 <= predicted_risk_score < 0.70`
+   - 🟡 **Riesgo Medio:** `0.15 <= predicted_risk_score < 0.40`
+   - 🟢 **Bajo Riesgo:** `predicted_risk_score < 0.15`
+2. **Acciones Directas:** Botones "Editar Ficha" y "Eliminar Alumno".
+3. **Explicabilidad de IA (XAI / Risk Factors):** Lista de razones específicas generadas por el backend (ej: *"Asistencia crítica (42%)"*, *"Reprobación en Matemáticas (32 pts)"*, *"Vulnerabilidad socioeconómica (Tramo E)"*).
+4. **Perfil Demográfico:** Nivel socioeconómico (A–E) y puntaje de admisión.
+5. **Rendimiento Académico (`StatBar`):** Visualización gráfica vertical de notas por materia y porcentaje de asistencia general.
+
+### 4.3 `StatBar.jsx` (`src/components/StatBar.jsx`)
+
+Componente reutilizable de barra de progreso estilizada.
+
+**Props:**
 | Prop | Tipo | Default | Descripción |
 |---|---|---|---|
-| `label` | `string` | — | Etiqueta de la métrica |
-| `value` | `number` | — | Valor (0 a `max`) |
-| `max` | `number` | 100 | Valor máximo |
-| `color` | `string` | `#007bff` | Color hex del relleno |
-| `vertical` | `boolean` | `false` | Orientación |
+| `label` | `string` | — | Nombre de la métrica (ej: "Matemáticas"). |
+| `value` | `number` | `0` | Valor numérico actual (0 a 100). |
+| `max` | `number` | `100` | Escala máxima de la barra. |
+| `color` | `string` | `'#007bff'` | Color hexadecimal de relleno de la barra. |
+| `vertical` | `boolean` | `false` | Orientación: horizontal (para listas) o vertical (para fichas). |
 
-### Modo Horizontal (sidebar)
+### 4.4 `StudentList.jsx` y `StudentListItem` (`src/components/StudentList.jsx`)
 
-```
-Asist. ████████░░░░ (barra de 6px alto, ancho proporcional)
-```
+Lista de estudiantes con scroll virtualizado (lazy rendering). Carga los alumnos en bloques de 50 a medida que el usuario hace scroll hacia abajo, garantizando fluidez con miles de registros.
+- **Memoización:** `StudentListItem` está envuelto en `React.memo` para evitar re-renderizados innecesarios de elementos que no han cambiado de estado de selección.
 
-### Modo Vertical (detalle)
+### 4.5 `ChatDrawer.jsx` (`src/components/ChatDrawer.jsx`)
 
-```
-│    │ ← Barra de 12px ancho, 150px alto
-│████│
-│████│  Rellena desde abajo: height = percentage%
-│████│
-└────┘
- 75%
-Mate.
-```
+Panel deslizable lateral que contiene la interfaz conversacional con el Copilot IA (RAG).
+- **Cabecera y Selector de Modelos:** Muestra el estado del servicio Ollama (punto verde/rojo) y permite seleccionar el modelo de lenguaje activo (ej: `mistral-nemo:latest`, `llama3.1:latest`).
+- **Botón de Sincronización:** Permite vectorizar alumnos nuevos en segundo plano.
+- **Área de Chat con Streaming SSE:** Renderiza los tokens de la respuesta en tiempo real conforme el LLM los produce.
+- **Insignias de Alumnos Citados (Sources):** Cuando la IA cita a estudiantes específicos, genera badges clickeables que seleccionan automáticamente la ficha de ese estudiante en la aplicación.
 
-Incluye `transition: height 0.5s ease` para animación suave al cambiar de estudiante.
+### 4.6 `StudentModal.jsx` (`src/components/StudentModal.jsx`)
 
----
+Ventana modal para la matriculación de nuevos estudiantes o la edición de datos académicos y demográficos existentes.
+- Incluye validación de campos obligatorios (RUN, Nombre, Apellido, Email, Tramo Socioeconómico, Puntaje de Admisión).
+- Permite registrar o actualizar notas de asignaturas (0–100) y asistencia (0–100%).
+- Notifica al backend para que el riesgo se recalcule automáticamente y se actualicen los embeddings RAG en segundo plano.
 
-## Tipos de Datos
+### 4.7 `Toast.jsx` (`src/components/Toast.jsx`)
 
-### Tipo `Student` (inferido del backend)
-
-```typescript
-interface Student {
-  student_id: string;            // RUN o ID único
-  first_name: string;
-  last_name: string;
-  email?: string;
-  socioeconomic_level: string;   // "A" | "B" | "C" | "D" | "E"
-  entry_score: number;
-  predicted_risk_score: number;  // 0.0 a 1.0
-  stats: {
-    math: number;       // 0–100
-    prog: number;
-    db: number;
-    eng: number;
-    attendance: number;
-  };
-}
-```
-
-### Tipo `ChatMessage`
-
-```typescript
-interface ChatMessage {
-  role: "user" | "assistant";
-  content: string;
-  sources?: Source[];      // Solo en mensajes del assistant
-  showSources?: boolean;
-}
-
-interface Source {
-  student_id: string;
-  first_name: string;
-  last_name: string;
-  predicted_risk_score: number;
-  attendance: number;
-}
-```
+Contenedor de notificaciones flotantes en la esquina superior derecha de la pantalla. Provee confirmación visual tras operaciones como subida de Excel, creación de alumnos, eliminación o sincronización RAG.
 
 ---
 
-## Paleta de Colores CSS
+## 5. Optimizaciones de Rendimiento
 
-| Variable | Valor | Uso |
-|---|---|---|
-| Fondo principal | `#1a1a2e` | Background del sidebar |
-| Fondo secundario | `#16213e` | Cards y paneles |
-| Acento azul | `#4e73df` | Matemáticas, botón primario |
-| Acento verde | `#1cc88a` | Programación, badge "NORMAL" |
-| Acento cyan | `#36b9cc` | Base de Datos |
-| Acento amarillo | `#f6c23e` | Inglés, badge "RIESGO MEDIO" |
-| Acento rojo | `#e74a3b` | Asistencia, badge "RIESGO CRÍTICO" |
-| Texto primario | `#ffffff` | Encabezados |
-| Texto secundario | `#6c757d` | Subetiquetas, labels |
+1. **Memoización con `useMemo` y `useCallback`:** Evita la recalculación del filtrado de búsqueda en cada render y mantiene estables las referencias de las funciones manejadoras.
+2. **Componentes Memoizados con `React.memo`:** Previene el re-renderizado de los elementos de la lista que no están involucrados en la interacción actual.
+3. **Carga Perezosa (Lazy Scrolling):** Limita el DOM a 50 elementos iniciales, incrementando en bloques de 50 según el scroll del contenedor.
+4. **Server-Sent Events (SSE):** Reduce la latencia percibida del usuario al recibir las respuestas del modelo LLM palabra por palabra en lugar de esperar la generación completa.

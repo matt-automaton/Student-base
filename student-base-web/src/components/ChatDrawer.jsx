@@ -15,7 +15,7 @@ export const ChatMessageItem = memo(({ msg, onSelectStudent, onScrollToBottom })
       </div>
       {!msg.streaming && msg.sources && msg.sources.length > 0 && msg.showSources && (
         <div className="message-sources">
-          <span className="sources-title">Soldados consultados (Contexto):</span>
+          <span className="sources-title">Estudiantes consultados (Contexto):</span>
           <div className="sources-list">
             {msg.sources.map((s, idx) => (
               <div
@@ -104,7 +104,7 @@ export const ChatDrawer = memo(({
       <div className="copilot-header">
         <div className="copilot-header-title">
           <h3>🤖 Copilot IA</h3>
-          <span className="copilot-header-subtitle">Outer Heaven Retention</span>
+          <span className="copilot-header-subtitle">Retención Académica</span>
         </div>
         <div className="copilot-header-actions">
           <button

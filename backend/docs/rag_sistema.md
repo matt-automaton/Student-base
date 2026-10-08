@@ -1,224 +1,129 @@
-# Sistema RAG — Documentación Técnica
+# 🧠 Sistema RAG — Documentación Técnica
 
-## Copilot IA con Retrieval-Augmented Generation
-
-**Archivo:** `rag_service.py`  
-**Motor de embeddings:** Ollama + `nomic-embed-text`  
-**Motor LLM:** Ollama (Mistral Nemo, Llama3.1, o equivalente)  
-**Almacenamiento vectorial:** PostgreSQL + pgvector (768 dimensiones)
+> **Proyecto:** StudentBase — Sistema de Retención Estudiantil con IA  
+> **Módulo:** `backend/rag_service.py` · Copilot IA con Retrieval-Augmented Generation  
+> **Propósito:** Documento de arquitectura, algoritmos de recuperación híbrida y streaming de inferencia local.
 
 ---
 
-## 1. ¿Qué es RAG?
+## 1. Fundamentos y Justificación Tecnológica
 
-**RAG (Retrieval-Augmented Generation)** es una técnica de IA que combina:
+**RAG (Retrieval-Augmented Generation)** es una arquitectura avanzada de inteligencia artificial que combina dos etapas esenciales:
+1. **Recuperación (Retrieval):** Localización precisa de los registros de estudiantes más relevantes a la consulta del usuario.
+2. **Generación (Generation):** Formulación de una respuesta coherente y estructurada en lenguaje natural por parte de un Modelo de Lenguaje Grande (LLM), utilizando los datos recuperados como contexto fáctico delimitado (*grounding*).
 
-1. **Recuperación** (*Retrieval*): Búsqueda de información relevante en una base de datos de conocimiento (en este caso, perfiles estudiantiles vectorizados).
-2. **Generación** (*Generation*): Un LLM genera una respuesta coherente en lenguaje natural usando el contexto recuperado.
-
-Esto permite que el Copilot IA responda preguntas complejas sobre los estudiantes **sin necesitar entrenamiento específico**, simplemente recuperando el contexto correcto.
-
----
-
-## 2. Arquitectura del Sistema RAG
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    FLUJO DE INDEXACIÓN                      │
-│                                                             │
-│  PostgreSQL          Ollama               pgvector          │
-│  students     →   nomic-embed-text  →   student_embeddings  │
-│  (tabla)         (embedding 768-dim)    (vector almacenado) │
-└─────────────────────────────────────────────────────────────┘
-
-┌─────────────────────────────────────────────────────────────┐
-│                    FLUJO DE CONSULTA                        │
-│                                                             │
-│  Pregunta → Detección Intención → Recuperación Contexto     │
-│                                         ↓                   │
-│                              (Semántica o Estructurada)     │
-│                                         ↓                   │
-│                           Construcción del Prompt           │
-│                                         ↓                   │
-│                      Ollama LLM (Mistral / Llama)           │
-│                                         ↓                   │
-│                    Respuesta + Fuentes (student IDs)         │
-└─────────────────────────────────────────────────────────────┘
-```
+### ¿Por qué RAG Local con Ollama y pgvector?
+- 🔒 **Soberanía y Privacidad de Datos:** La información académica y socioeconómica de los estudiantes nunca sale a servicios externos en la nube (como OpenAI o Anthropic). Todo se procesa de forma estrictamente local.
+- 💰 **Cero Costo Operacional recurrente:** No existen tarifas por token ni suscripciones API de terceros.
+- 🎯 **Reducción Drástica de Alucinaciones:** Al delimitar la respuesta al contexto inyectado desde PostgreSQL, el LLM basa sus aseveraciones en datos reales y auditables.
+- ⚡ **Velocidad y Streaming (SSE):** Respuestas instantáneas mediante Server-Sent Events sin bloqueos HTTP.
 
 ---
 
-## 3. Generación de Resumen Textual por Alumno
+## 2. Diagrama de la Arquitectura RAG
 
-La función `create_student_summary()` genera un perfil textual completo de cada estudiante, integrando:
+![Diagrama de la Arquitectura RAG](../img/rag_pipeline_diagram.png)
 
-- Datos demográficos (nombre, ID, email, nivel socioeconómico)
-- Puntaje de ingreso
-- Notas por asignatura (matemáticas, programación, BBDD, inglés)
-- Porcentaje de asistencia
-- Historial académico (asignaturas aprobadas/reprobadas)
-- Actividad en el campus (logins LMS, tiempo WiFi, entregas atrasadas)
-- Observación del sistema IA (alerta si riesgo > 50%)
+<details open>
+<summary>📐 Ver definición en diagrama Mermaid</summary>
 
-**Ejemplo de resumen generado:**
+```mermaid
+flowchart TD
+    subgraph INDEX["🔵 Flujo 1: Indexación y Sincronización Asíncrona"]
+        direction TB
+        A[("PostgreSQL<br/>(students)")] --> B["Generar Resumen Textual Enriquecido<br/>create_student_summary()"]
+        B --> C["Ollama Local<br/>(nomic-embed-text)"]
+        C --> D["Vector de 768 dimensiones"]
+        D --> E[("student_embeddings<br/>(PostgreSQL pgvector + HNSW)")]
+    end
+
+    subgraph QUERY["🟢 Flujo 2: Inferencia Híbrida y Streaming SSE"]
+        direction TB
+        Q["👤 Pregunta del Docente en Lenguaje Natural"] --> INT{"Detección de Intención<br/>(Heurística / Semántica)"}
+        
+        INT -->|Pregunta Cuantitativa / Conteo| SQL["Consultas SQL Agregadas Directas<br/>(COUNT, AVG, MAX, GROUP BY)"]
+        INT -->|Pregunta de Ranking Extremo| RNK["Consultas SQL Ordenadas<br/>(ORDER BY risk DESC / attendance ASC)"]
+        INT -->|Pregunta Cualitativa / Perfil| SEM["Búsqueda Vectorial Semántica<br/>Cosine Distance en pgvector con índice HNSW"]
+        
+        SQL --> CTX["Construcción de Contexto Delimitado"]
+        RNK --> CTX
+        SEM --> CTX
+        
+        CTX --> PRM["Inyección en System Prompt + Historial Multiturno"]
+        PRM --> LLM["🤖 Inferencia con LLM en Ollama<br/>(mistral-nemo / llama3.1)"]
+        LLM --> SSE["📡 Streaming Token a Token (Server-Sent Events)<br/>event: sources ➔ event: token ➔ event: done"]
+    end
 ```
-Perfil Académico del Alumno: Carlos Riquelme.
-ID / RUN: 19500000-1.
-Email de contacto: c.riquelme@duocuc.cl.
-Nivel socioeconómico: Nivel E.
-Puntaje de ingreso universitario: 420 puntos.
-Estado administrativo: Active.
-Rendimiento Promedio Actual por Asignatura:
- - Matemáticas: 38%
- - Programación: 42%
- - Base de Datos (BBDD): 35%
- - Inglés: 40%
- - Asistencia general registrada: 48%
-Probabilidad de deserción estimada por el cerebro IA: 91%.
-Historial académico detallado: Tiene 8 asignaturas inscritas.
-Ha aprobado 3 cursos y reprobado 5 cursos. Ramos reprobados: Cálculo I, Estadística, BBDD I, Inglés I, Programación I.
-Comportamiento y registros de actividad del campus:
- - Logins totales en la plataforma LMS: 12 accesos.
- - Tiempo total conectado al WiFi institucional: 820 minutos.
- - Entregas de evaluaciones fuera de plazo / atrasadas: 7 entregas.
-Observación del Sistema: El estudiante presenta un RIESGO CRÍTICO de deserción del 91%.
-Se aconseja encarecidamente agendar tutorías académicas prioritarias...
-```
+
+</details>
 
 ---
 
-## 4. Proceso de Embedding
+## 3. Flujo de Indexación Vectorial
 
-```python
-# Función: generate_embedding(text)
-# Endpoint Ollama: POST /api/embeddings (fallback: /api/embed)
-# Modelo: nomic-embed-text
-# Dimensión del vector: 768
+### 3.1 Construcción del Documento Semántico (`create_student_summary`)
+Para que un vector capture fielmente la situación del alumno, se construye una síntesis textual completa que integra:
+- Identificación: Nombre completo, RUN, correo institucional.
+- Datos sociodemográficos: Nivel socioeconómico (A–E), puntaje de admisión (PAES/PSU).
+- Rendimiento por materias: Calificaciones de Matemáticas, Programación, Base de Datos e Inglés.
+- Asistencia global y clasificaciones: Indicador de riesgo predicho por Random Forest (Crítico, Alto, Medio, Bajo).
+- Historial académico de semestres anteriores (materias aprobadas/reprobadas).
+- Actividad en campus: Inicios de sesión en LMS, uso de WiFi institucional y entregas atrasadas.
 
-{
-  "model": "nomic-embed-text",
-  "prompt": "<resumen textual del alumno>"
-}
-# → retorna vector de 768 floats
-```
+### 3.2 Generación de Embeddings
+- El texto es enviado al endpoint local de Ollama: `POST http://localhost:11434/api/embeddings`.
+- Modelo utilizado: **`nomic-embed-text`**, el cual genera representaciones densas de **768 dimensiones**.
+- Los vectores se persisten en la tabla `student_embeddings` utilizando el tipo de dato nativo `VECTOR(768)`.
 
-El vector se almacena en la columna `embedding VECTOR(768)` usando pgvector.
-
----
-
-## 5. Detección de Intención de Consulta
-
-El sistema clasifica automáticamente cada pregunta en uno de estos tipos:
-
-### A. Consultas de Conteo / Estadísticas Agregadas
-| Patrón detectado | Acción SQL |
-|---|---|
-| "cuántos tienen riesgo entre X% y Y%" | `COUNT WHERE predicted_risk_score BETWEEN x AND y` |
-| "cuántos con riesgo mayor a X%" | `COUNT WHERE predicted_risk_score > x` |
-| "cuántos estudiantes hay en total" | `COUNT(*) FROM students` |
-| "promedio de asistencia general" | `AVG(attendance) FROM students` |
-| "distribución del riesgo" | `AVG, MIN, MAX, COUNT por rangos` |
-
-### B. Consultas de Ranking Estructurado
-| Patrón detectado | Acción SQL |
-|---|---|
-| "más riesgo" / "mayor riesgo" | `ORDER BY predicted_risk_score DESC` |
-| "menos riesgo" / "bajo riesgo" | `ORDER BY predicted_risk_score ASC` |
-| "baja asistencia" / "faltan más" | `ORDER BY attendance ASC` |
-| "alta asistencia" / "más asisten" | `ORDER BY attendance DESC` |
-| "peores notas" / "reprobando" | `ORDER BY (math+prog+db+eng) ASC` |
-| "mejores notas" | `ORDER BY (math+prog+db+eng) DESC` |
-
-### C. Búsqueda Semántica (Vector Search)
-Cuando ningún patrón estructurado coincide, se usa búsqueda por similitud coseno:
-
+### 3.3 Indexación con HNSW en PostgreSQL
+Para optimizar las búsquedas vectoriales sobre miles de registros, la base de datos cuenta con un índice **HNSW (Hierarchical Navigable Small World)**:
 ```sql
--- Cosine distance con pgvector
-SELECT s.*, se.summary_text
-FROM student_embeddings se
-JOIN students s ON s.student_id = se.student_id
-ORDER BY se.embedding <=> <query_vector>
-LIMIT k;
+CREATE INDEX IF NOT EXISTS student_embeddings_hnsw_idx 
+ON student_embeddings 
+USING hnsw (embedding vector_cosine_ops);
 ```
+Este índice permite búsquedas de vecinos más cercanos (*Nearest Neighbor*) con complejidad sublineal $O(\log N)$.
 
 ---
 
-## 6. Construcción del Prompt
+## 4. Enrutamiento Híbrido de Consultas
 
-```python
-system_prompt = """
-Eres el Asistente IA de Outer Heaven StudentBase, un sistema avanzado de retención estudiantil.
-Tu misión es responder preguntas sobre el rendimiento, asistencia y riesgo de deserción de los estudiantes
-basándote ÚNICAMENTE en la información provista en el contexto.
-Sé preciso, objetivo, analítico y estructura tus respuestas de manera profesional.
-"""
+Una de las grandes fortalezas del servicio es su capacidad de discriminar la mejor estrategia de recuperación según la naturaleza de la pregunta:
 
-user_prompt = f"""
-Contexto de Estudiantes:
-{context_chunks}  # Resúmenes textuales recuperados
-
-Pregunta del Usuario: {question}
-
-Respuesta analítica:
-"""
-```
+| Tipo de Pregunta | Ejemplo | Estrategia de Recuperación |
+|---|---|---|
+| **Cuantitativa / Agregada** | *"¿Cuántos alumnos tienen riesgo mayor a 70%?"* | Agregación SQL directa (`COUNT`, `AVG`). Evita sesgos de aproximación del LLM. |
+| **Ranking Extremo** | *"¿Quiénes son los 5 estudiantes con peor rendimiento?"* | Consulta SQL directa con `ORDER BY predicted_risk_score DESC LIMIT 5`. |
+| **Búsqueda Cualitativa** | *"Alumnos con dificultades emocionales o vulnerabilidad alta y baja asistencia"* | Similitud de coseno en `pgvector`: `ORDER BY embedding <=> query_vector LIMIT K`. |
+| **Búsqueda Nominal** | *"Háblame del estado de Camila Santander"* | Búsqueda por coincidencia de texto en base de datos combinada con su contexto vectorial. |
 
 ---
 
-## 7. Selección del LLM
+## 5. Streaming de Respuestas (Server-Sent Events)
 
-El sistema selecciona automáticamente el mejor LLM disponible en Ollama:
+El endpoint `POST /rag/stream` implementa un generador asíncrono en Python (`stream_rag_copilot`) que produce chunks formateados según el protocolo SSE estándar:
 
-```
-Prioridad:
-1. mistral-nemo (mejor balance calidad/velocidad)
-2. llama3.1
-3. llama3 o mistral (cualquiera disponible)
-4. Primer modelo no-embedding disponible
-```
-
-**Requisito mínimo:** Cualquier modelo con ventana de contexto ≥ 4096 tokens.
-
----
-
-## 8. Flujo Completo de Activación
-
-### Paso 1: Instalar Ollama y modelos
-```bash
-# Instalar Ollama desde https://ollama.com
-ollama pull nomic-embed-text
-ollama pull mistral-nemo   # o llama3.1
-```
-
-### Paso 2: Verificar estado
-```
-GET /rag/status
-→ { "status": "Ollama Online", "embedding_model_installed": true, "llm_model": "mistral-nemo" }
-```
-
-### Paso 3: Sincronizar embeddings
-```
-POST /rag/sync
-→ { "synced_count": 1002 }
-```
-
-### Paso 4: Consultar al Copilot
-```json
-POST /rag/query
-{
-  "question": "¿Qué estudiantes de nivel E tienen riesgo crítico?",
-  "limit": 5
-}
-```
+1. **Evento `sources`:** Envía de inmediato la lista de estudiantes recuperados para que el frontend dibuje sus badges clickeables antes de que el texto termine.
+   ```
+   event: sources
+   data: [{"student_id": "19482103-2", "name": "Camila Santander", "risk": 0.78}]
+   ```
+2. **Eventos `token` repetidos:** Envía cada fragmento léxico generado por el LLM en tiempo real.
+   ```
+   event: token
+   data: {"token": "El "}
+   ```
+3. **Evento `done`:** Notifica a la interfaz que la inferencia ha culminado exitosamente.
+   ```
+   event: done
+   data: {"done": true, "model_used": "mistral-nemo:latest"}
+   ```
 
 ---
 
-## 9. Limitaciones y Consideraciones
+## 6. Gestión Dinámica de Modelos y Memoria
 
-| Limitación | Descripción |
-|---|---|
-| **Ollama local** | El sistema requiere Ollama corriendo localmente (`localhost:11434`) |
-| **Embeddings no auto-actualizados** | Al actualizar notas de un alumno, el embedding no se regenera automáticamente. Requiere re-sync manual. |
-| **Límite de contexto** | Por defecto, se recuperan máximo 20 estudiantes por consulta |
-| **Idioma** | El sistema está optimizado para español; inglés funciona parcialmente |
-| **Tiempo de respuesta** | LLMs locales pueden tardar 5–30 segundos según el hardware |
+Para equipos con recursos moderados (ej. laptops de evaluación docente con 16 GB de RAM o tarjetas gráficas de 4–8 GB de VRAM), el sistema incluye mecanismos de control de recursos:
+
+- **Autodetección de Modelos:** Al iniciar, inspecciona los modelos disponibles en Ollama y filtra automáticamente aquellos que correspondan a embeddings para listar únicamente modelos generativos.
+- **Descarga de Memoria (`POST /rag/unload-model`):** Permite desasignar el modelo LLM activo de la GPU/RAM enviando una solicitud con `keep_alive = 0`, garantizando que la máquina anfitriona recupere memoria de inmediato al terminar la sesión de preguntas.

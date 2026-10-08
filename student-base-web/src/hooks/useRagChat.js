@@ -8,7 +8,7 @@ import {
 
 const DEFAULT_WELCOME_MSG = {
   role: 'assistant',
-  content: '¡Hola, Boss! Soy tu Copilot de StudentBase. Pregúntame sobre el rendimiento o riesgo de los estudiantes en la base.',
+  content: '¡Hola! Soy tu Copilot de StudentBase. Pregúntame sobre el rendimiento o riesgo de los estudiantes en la base.',
 };
 
 export function useRagChat(toast) {

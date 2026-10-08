@@ -1,13 +1,15 @@
 import io
 import os
+import time
+from collections import defaultdict
 from typing import List, Optional
 
 import joblib
 import pandas as pd
-from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from sqlalchemy import text
+from sqlalchemy import case, func, text
 from sqlalchemy.orm import Session
 
 from database import SessionLocal, engine
@@ -49,8 +51,75 @@ async def background_upsert_student_embedding(student_id: str):
     finally:
         db.close()
 
-# 1. CONFIGURACIÓN
-app = FastAPI(title="Student Base API", version="1.0.0")
+# 1. CONFIGURACIÓN Y SEGURIDAD
+ENABLE_DOCS = os.getenv("ENABLE_DOCS", "true").lower() in ("true", "1")
+app = FastAPI(
+    title="Student Base API",
+    version="1.0.0",
+    docs_url="/docs" if ENABLE_DOCS else None,
+    redoc_url="/redoc" if ENABLE_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_DOCS else None,
+)
+
+# In-memory Rate Limiter para mitigar ataques DoS / agotamiento de CPU/GPU
+class SimpleRateLimiter:
+    def __init__(self, requests_limit: int, window_seconds: int):
+        self.limit = requests_limit
+        self.window = window_seconds
+        self.records = defaultdict(list)
+
+    def is_allowed(self, client_ip: str) -> bool:
+        now = time.time()
+        self.records[client_ip] = [t for t in self.records[client_ip] if now - t < self.window]
+        if len(self.records[client_ip]) >= self.limit:
+            return False
+        self.records[client_ip].append(now)
+        return True
+
+rag_limiter = SimpleRateLimiter(requests_limit=20, window_seconds=60)      # Max 20 consultas RAG / min por IP
+write_limiter = SimpleRateLimiter(requests_limit=40, window_seconds=60)    # Max 40 escrituras / min por IP
+
+def get_client_ip(request: Request) -> str:
+    cf_ip = request.headers.get("CF-Connecting-IP")
+    if cf_ip:
+        return cf_ip.strip()
+    x_forwarded_for = request.headers.get("X-Forwarded-For")
+    if x_forwarded_for:
+        return x_forwarded_for.split(",")[0].strip()
+    return request.client.host if request.client else "127.0.0.1"
+
+API_KEY = os.getenv("API_KEY", os.getenv("STUDENTBASE_API_KEY", "")).strip()
+
+def verify_api_key(request: Request):
+    """Verifica la API Key en operaciones críticas para prevenir manipulación externa."""
+    if not API_KEY:
+        return True
+    key = request.headers.get("X-API-Key") or request.query_params.get("api_key")
+    if not key or key != API_KEY:
+        raise HTTPException(
+            status_code=401,
+            detail="Acceso no autorizado: Cabecera 'X-API-Key' requerida o inválida."
+        )
+    return True
+
+def check_rag_rate_limit(request: Request):
+    ip = get_client_ip(request)
+    if not rag_limiter.is_allowed(ip):
+        raise HTTPException(
+            status_code=429,
+            detail="Límite de consultas excedido. Por favor espera un momento antes de consultar al Copilot IA.",
+            headers={"Retry-After": "60"}
+        )
+
+# Cabeceras de seguridad HTTP (Hardening)
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
 
 # Configuración de CORS parametrizable
 allowed_origins_raw = os.getenv("ALLOWED_ORIGINS", "*")
@@ -65,8 +134,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+model_path = os.path.join(BASE_DIR, "student_risk_model.pkl")
+
 try:
-    model = joblib.load("student_risk_model.pkl")
+    model = joblib.load(model_path)
     print("Cerebro de IA (Random Forest) cargado exitosamente.")
 except Exception as e:
     print(f"❌ Error al cargar el modelo: {e}")
@@ -108,33 +180,73 @@ def predict_student_risk(student_data):
     
     return round(float(prediction_proba), 2)
 
-# Tables creation
+# Inicialización segura de extensiones y tablas en base de datos
+for ddl_cmd in [
+    "CREATE EXTENSION IF NOT EXISTS vector;",
+    "CREATE EXTENSION IF NOT EXISTS unaccent;",
+]:
+    try:
+        with engine.connect() as conn:
+            conn.execute(text(ddl_cmd))
+            conn.commit()
+    except Exception as e:
+        print(f"⚠️ Nota de extensión '{ddl_cmd}' en BD: {e}")
+
 try:
-    with engine.connect() as conn:
-        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
-        conn.commit()
+    models.Base.metadata.create_all(bind=engine)
 except Exception as e:
-    print(f"Warning: Could not create pgvector extension: {e}")
+    print(f"⚠️ Nota al crear tablas en BD: {e}")
 
-models.Base.metadata.create_all(bind=engine)
-
-# Create HNSW index on embeddings for fast cosine similarity search
 try:
     with engine.connect() as conn:
         conn.execute(text("CREATE INDEX IF NOT EXISTS student_embeddings_hnsw_idx ON student_embeddings USING hnsw (embedding vector_cosine_ops);"))
         conn.commit()
 except Exception as e:
-    print(f"Note: HNSW index creation skipped or already present: {e}")
+    print(f"⚠️ Nota al crear índice HNSW: {e}")
 
-# Attempt to enable PostgreSQL unaccent extension safely
-try:
-    with engine.connect() as conn:
-        conn.execute(text("CREATE EXTENSION IF NOT EXISTS unaccent;"))
-        conn.commit()
-except Exception as _e:
-    print(f"⚠️ Note: Could not enable 'unaccent' extension automatically (may require DB superuser): {_e}")
+# --- LÓGICA DE NEGOCIO Y EXPLICABILIDAD (XAI) ---
+def calculate_risk_factors(student: Student) -> List[str]:
+    """
+    Identifica y explica los principales factores de riesgo académico y demográfico
+    que gatillan la predicción del modelo (Explainable AI / XAI).
+    """
+    factors = []
+    
+    # Factor 1: Asistencia
+    att = float(student.attendance or 0)
+    if att < 50:
+        factors.append(f"Asistencia crítica ({att:.0f}%)")
+    elif att < 70:
+        factors.append(f"Asistencia baja ({att:.0f}%)")
+        
+    # Factor 2: Asignaturas reprobadas / en riesgo
+    grades = [
+        ("Matemáticas", student.math_score),
+        ("Programación", student.prog_score),
+        ("Base de Datos", student.db_score),
+        ("Inglés", student.eng_score),
+    ]
+    for subject, score in grades:
+        if score is not None and score < 40:
+            factors.append(f"Reprobación en {subject} ({score} pts)")
+        elif score is not None and score < 50:
+            factors.append(f"Rendimiento deficiente en {subject} ({score} pts)")
 
-# --- LÓGICA DE NEGOCIO (EL CEREBRO) ---
+    # Factor 3: Puntaje de ingreso
+    entry = student.entry_score or 0
+    if entry < 500:
+        factors.append(f"Puntaje de admisión bajo ({entry} pts)")
+        
+    # Factor 4: Nivel socioeconómico vulnerable
+    socio = str(student.socioeconomic_level or "").upper()
+    if socio in ["D", "E"]:
+        factors.append(f"Vulnerabilidad socioeconómica (Tramo {socio})")
+        
+    if not factors:
+        factors.append("Rendimiento académico y asistencia estables")
+        
+    return factors
+
 def calculate_onboarding_risk(entry_score: int, socioeconomic_level: str) -> float:
     """
     Calcula el riesgo inicial basado en datos demográficos estáticos.
@@ -162,7 +274,7 @@ def calculate_onboarding_risk(entry_score: int, socioeconomic_level: str) -> flo
 
 @app.get("/")
 def read_root():
-    return {"status": "Online", "system": "Outer Heaven Student Base", "message": "Bienvenido, Boss."}
+    return {"status": "Online", "system": "StudentBase Academic System", "message": "Sistema de Retención Estudiantil Operativo."}
 
 @app.get("/students", response_model=List[StudentResponseSchema])
 def get_students(
@@ -196,6 +308,7 @@ def get_students(
                 "socioeconomic_level": s.socioeconomic_level,
                 "entry_score": s.entry_score,
                 "predicted_risk_score": float(s.predicted_risk_score) if s.predicted_risk_score is not None else 0.0,
+                "risk_factors": calculate_risk_factors(s),
                 "stats": {
                     "math": float(s.math_score) if s.math_score is not None else 0.0,
                     "prog": float(s.prog_score) if s.prog_score is not None else 0.0,
@@ -250,10 +363,9 @@ def get_risk_map(db: Session = Depends(get_db)):
 
 @app.get("/admin/dashboard-stats", response_model=DashboardStatsResponse)
 def get_dashboard_stats(db: Session = Depends(get_db)):
-    """Generates consolidated metrics and distributions for the analytical dashboard."""
+    """Genera métricas consolidadas y distribuciones para el dashboard analítico usando agregaciones SQL optimizadas."""
     try:
-        students = db.query(Student).all()
-        total_students = len(students)
+        total_students = db.query(func.count(Student.student_id)).scalar() or 0
         if total_students == 0:
             return {
                 "total_students": 0,
@@ -263,94 +375,62 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
                 "attendance_by_risk": {"critical": 0.0, "high": 0.0, "medium": 0.0, "low": 0.0}
             }
         
-        critical_count = 0
-        high_count = 0
-        medium_count = 0
-        low_count = 0
-        
-        sum_risk = 0.0
-        sum_attendance = 0.0
-        sum_entry = 0.0
-        
-        sum_math = 0.0
-        sum_prog = 0.0
-        sum_db = 0.0
-        sum_eng = 0.0
-        
-        attendance_by_risk_sums = {"critical": 0.0, "high": 0.0, "medium": 0.0, "low": 0.0}
-        attendance_by_risk_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
-        
-        for s in students:
-            risk = float(s.predicted_risk_score) if s.predicted_risk_score is not None else 0.0
-            sum_risk += risk
-            
-            # Risk tiers
-            if risk >= 0.70:
-                tier = "critical"
-                critical_count += 1
-            elif risk >= 0.40:
-                tier = "high"
-                high_count += 1
-            elif risk >= 0.15:
-                tier = "medium"
-                medium_count += 1
-            else:
-                tier = "low"
-                low_count += 1
-                
-            att = float(s.attendance) if s.attendance is not None else 0.0
-            sum_attendance += att
-            
-            attendance_by_risk_sums[tier] += att
-            attendance_by_risk_counts[tier] += 1
-            
-            sum_entry += float(s.entry_score) if s.entry_score is not None else 0.0
-            
-            sum_math += float(s.math_score) if s.math_score is not None else 0.0
-            sum_prog += float(s.prog_score) if s.prog_score is not None else 0.0
-            sum_db += float(s.db_score) if s.db_score is not None else 0.0
-            sum_eng += float(s.eng_score) if s.eng_score is not None else 0.0
-            
-        # Calculate averages
-        avg_risk = round(sum_risk / total_students, 2)
-        avg_attendance = round(sum_attendance / total_students, 2)
-        avg_entry = round(sum_entry / total_students, 1)
-        
-        avg_math = round(sum_math / total_students, 1)
-        avg_prog = round(sum_prog / total_students, 1)
-        avg_db = round(sum_db / total_students, 1)
-        avg_eng = round(sum_eng / total_students, 1)
-        
-        attendance_by_risk = {}
-        for tier in ["critical", "high", "medium", "low"]:
-            cnt = attendance_by_risk_counts[tier]
-            attendance_by_risk[tier] = round(attendance_by_risk_sums[tier] / cnt, 1) if cnt > 0 else 0.0
-            
+        # Agregaciones eficientes a nivel de motor de base de datos
+        stats = db.query(
+            func.avg(Student.predicted_risk_score),
+            func.avg(Student.attendance),
+            func.avg(Student.entry_score),
+            func.avg(Student.math_score),
+            func.avg(Student.prog_score),
+            func.avg(Student.db_score),
+            func.avg(Student.eng_score),
+            func.sum(case((Student.predicted_risk_score >= 0.70, 1), else_=0)),
+            func.sum(case(((Student.predicted_risk_score >= 0.40) & (Student.predicted_risk_score < 0.70), 1), else_=0)),
+            func.sum(case(((Student.predicted_risk_score >= 0.15) & (Student.predicted_risk_score < 0.40), 1), else_=0)),
+            func.sum(case((Student.predicted_risk_score < 0.15, 1), else_=0)),
+            func.avg(case((Student.predicted_risk_score >= 0.70, Student.attendance), else_=None)),
+            func.avg(case(((Student.predicted_risk_score >= 0.40) & (Student.predicted_risk_score < 0.70), Student.attendance), else_=None)),
+            func.avg(case(((Student.predicted_risk_score >= 0.15) & (Student.predicted_risk_score < 0.40), Student.attendance), else_=None)),
+            func.avg(case((Student.predicted_risk_score < 0.15, Student.attendance), else_=None)),
+        ).first()
+
+        (
+            avg_risk, avg_attendance, avg_entry,
+            avg_math, avg_prog, avg_db, avg_eng,
+            critical_count, high_count, medium_count, low_count,
+            att_crit, att_high, att_med, att_low
+        ) = stats
+
         return {
             "total_students": total_students,
             "risk_distribution": {
-                "critical": critical_count,
-                "high": high_count,
-                "medium": medium_count,
-                "low": low_count
+                "critical": int(critical_count or 0),
+                "high": int(high_count or 0),
+                "medium": int(medium_count or 0),
+                "low": int(low_count or 0)
             },
             "averages": {
-                "risk": avg_risk,
-                "attendance": avg_attendance,
-                "entry_score": avg_entry
+                "risk": round(float(avg_risk or 0.0), 2),
+                "attendance": round(float(avg_attendance or 0.0), 2),
+                "entry_score": round(float(avg_entry or 0.0), 1)
             },
             "subjects": {
-                "math": avg_math,
-                "prog": avg_prog,
-                "db": avg_db,
-                "eng": avg_eng
+                "math": round(float(avg_math or 0.0), 1),
+                "prog": round(float(avg_prog or 0.0), 1),
+                "db": round(float(avg_db or 0.0), 1),
+                "eng": round(float(avg_eng or 0.0), 1)
             },
-            "attendance_by_risk": attendance_by_risk
+            "attendance_by_risk": {
+                "critical": round(float(att_crit or 0.0), 1),
+                "high": round(float(att_high or 0.0), 1),
+                "medium": round(float(att_med or 0.0), 1),
+                "low": round(float(att_low or 0.0), 1)
+            }
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/students")
+@app.post("/students", dependencies=[Depends(verify_api_key)])
 def create_student(
     student: StudentCreate, 
     background_tasks: BackgroundTasks, 
@@ -360,7 +440,7 @@ def create_student(
     # Verificar si ya existe
     existing = db.query(Student).filter(Student.student_id == student.student_id).first()
     if existing:
-        raise HTTPException(status_code=400, detail="El soldado ya está registrado en la base.")
+        raise HTTPException(status_code=400, detail="El estudiante ya se encuentra matriculado en el sistema.")
     
     try:
         db_student = Student(
@@ -392,17 +472,17 @@ def create_student(
         # Encolar actualización del embedding en segundo plano
         background_tasks.add_task(background_upsert_student_embedding, db_student.student_id)
             
-        return {"message": "Soldado inscrito exitosamente", "student": student}
+        return {"message": "Estudiante matriculado exitosamente", "student": student}
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.get("/students/{student_id}", response_model=StudentResponseSchema)
 def read_student(student_id: str, db: Session = Depends(get_db)):
-    """Busca un soldado específico por su ID."""
+    """Busca un estudiante específico por su ID."""
     student = db.query(Student).filter(Student.student_id == student_id).first()
     if not student:
-        raise HTTPException(status_code=404, detail="Soldado no encontrado en la base")
+        raise HTTPException(status_code=404, detail="Estudiante no encontrado en el sistema")
         
     try:
         riesgo_ia = predict_student_risk(student)
@@ -414,6 +494,7 @@ def read_student(student_id: str, db: Session = Depends(get_db)):
             "socioeconomic_level": student.socioeconomic_level,
             "entry_score": student.entry_score,
             "predicted_risk_score": riesgo_ia,
+            "risk_factors": calculate_risk_factors(student),
             "stats": {
                 "math": student.math_score,
                 "prog": student.prog_score,
@@ -425,32 +506,32 @@ def read_student(student_id: str, db: Session = Depends(get_db)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.delete("/students/{student_id}")
+@app.delete("/students/{student_id}", dependencies=[Depends(verify_api_key)])
 def delete_student(student_id: str, db: Session = Depends(get_db)):
-    """Elimina un soldado de la base de datos (Baja Deshonrosa)."""
+    """Elimina el registro de un estudiante de la base de datos."""
     student = db.query(Student).filter(Student.student_id == student_id).first()
     if not student:
-        raise HTTPException(status_code=404, detail="Soldado no encontrado")
+        raise HTTPException(status_code=404, detail="Estudiante no encontrado")
         
     try:
         db.delete(student)
         db.commit()
-        return {"message": f"Registro del soldado {student_id} eliminado permanentemente."}
+        return {"message": f"Registro del estudiante {student_id} eliminado exitosamente."}
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.put("/students/{student_id}")
+@app.put("/students/{student_id}", dependencies=[Depends(verify_api_key)])
 def update_student(
     student_id: str, 
     student_update: StudentUpdate, 
     background_tasks: BackgroundTasks, 
     db: Session = Depends(get_db)
 ):
-    """Actualiza la información de un soldado y encola la actualización del embedding."""
+    """Actualiza la información académica de un estudiante y encola la actualización del embedding."""
     student = db.query(Student).filter(Student.student_id == student_id).first()
     if not student:
-        raise HTTPException(status_code=404, detail="Soldado no encontrado")
+        raise HTTPException(status_code=404, detail="Estudiante no encontrado")
         
     try:
         if student_update.first_name is not None:
@@ -487,16 +568,16 @@ def update_student(
         # Encolar actualización de embeddings en segundo plano
         background_tasks.add_task(background_upsert_student_embedding, student_id)
 
-        return {"message": "Datos actualizados", "student_id": student_id}
+        return {"message": "Datos actualizados exitosamente", "student_id": student_id}
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/admin/recalculate-risks")
+@app.post("/admin/recalculate-risks", dependencies=[Depends(verify_api_key)])
 def recalculate_all_risks(db: Session = Depends(get_db)):
     """
-    ALERTA: Recorre TODOS los alumnos y actualiza su riesgo 
-    usando la nueva lógica de negocio (Python).
+    Recorre todos los estudiantes registrados y actualiza su predicción de riesgo
+    mediante el modelo de Machine Learning.
     """
     try:
         students = db.query(Student).all()
@@ -514,12 +595,12 @@ def recalculate_all_risks(db: Session = Depends(get_db)):
             updated_count += 1
             
         db.commit()
-        return {"message": f"Operación Exitosa: Se recalcularon los riesgos de {updated_count} soldados."}
+        return {"message": f"Operación Exitosa: Se recalcularon los riesgos de {updated_count} estudiantes."}
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/upload-students")
+@app.post("/upload-students", dependencies=[Depends(verify_api_key)])
 async def upload_students(
     file: UploadFile = File(...), 
     background_tasks: BackgroundTasks = BackgroundTasks(),
@@ -537,36 +618,42 @@ async def upload_students(
         if not all(col in df.columns for col in required_columns):
             raise HTTPException(status_code=400, detail="El Excel no tiene las columnas correctas.")
 
+        # Optimización: Consultar los IDs existentes en una sola consulta
+        input_ids = [str(x) for x in df['student_id'].dropna().unique()]
+        existing_records = db.query(Student.student_id).filter(Student.student_id.in_(input_ids)).all()
+        existing_ids = set(r[0] for r in existing_records)
+
         count_inserted = 0
         errors = []
         
         for index, row in df.iterrows():
             try:
-                # Verificamos si existe
-                check = db.query(Student).filter(Student.student_id == str(row['student_id'])).first()
-                
-                if not check:
-                    new_student = Student(
-                        student_id=str(row['student_id']),
-                        first_name=row['first_name'],
-                        last_name=row['last_name'],
-                        email=row['email'],
-                        socioeconomic_level=row['socioeconomic_level'],
-                        entry_score=row['entry_score'],
-                        predicted_risk_score=0.0,
-                        math_score=0,
-                        prog_score=0,
-                        db_score=0,
-                        eng_score=0,
-                        attendance=0,
-                        current_status="Active"
-                    )
-                    if model is not None:
-                        new_student.predicted_risk_score = predict_student_risk(new_student)
-                    else:
-                        new_student.predicted_risk_score = calculate_onboarding_risk(row['entry_score'], row['socioeconomic_level'])
-                    db.add(new_student)
-                    count_inserted += 1
+                sid = str(row['student_id'])
+                if sid in existing_ids:
+                    continue
+
+                new_student = Student(
+                    student_id=sid,
+                    first_name=row['first_name'],
+                    last_name=row['last_name'],
+                    email=row['email'],
+                    socioeconomic_level=row['socioeconomic_level'],
+                    entry_score=row['entry_score'],
+                    predicted_risk_score=0.0,
+                    math_score=0,
+                    prog_score=0,
+                    db_score=0,
+                    eng_score=0,
+                    attendance=0,
+                    current_status="Active"
+                )
+                if model is not None:
+                    new_student.predicted_risk_score = predict_student_risk(new_student)
+                else:
+                    new_student.predicted_risk_score = calculate_onboarding_risk(row['entry_score'], row['socioeconomic_level'])
+                db.add(new_student)
+                existing_ids.add(sid)
+                count_inserted += 1
             except Exception as e:
                 errors.append(f"Error en fila {index}: {str(e)}")
 
@@ -603,7 +690,7 @@ async def get_rag_status(db: Session = Depends(get_db)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/rag/sync")
+@app.post("/rag/sync", dependencies=[Depends(verify_api_key)])
 async def sync_rag_embeddings(payload: Optional[RagSyncRequest] = None, force: Optional[bool] = None, db: Session = Depends(get_db)):
     """Syncs/generates local text embeddings in database for all students asynchronously."""
     try:
@@ -613,7 +700,7 @@ async def sync_rag_embeddings(payload: Optional[RagSyncRequest] = None, force: O
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/rag/query")
+@app.post("/rag/query", dependencies=[Depends(check_rag_rate_limit)])
 async def query_rag(payload: RagQueryRequest, db: Session = Depends(get_db)):
     """Queries the local vector database and LLM to answer retention questions asynchronously."""
     if not payload.question.strip():
@@ -625,7 +712,7 @@ async def query_rag(payload: RagQueryRequest, db: Session = Depends(get_db)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/rag/stream")
+@app.post("/rag/stream", dependencies=[Depends(check_rag_rate_limit)])
 async def stream_rag(payload: RagQueryRequest, db: Session = Depends(get_db)):
     """Streams the local RAG answer in real-time token by token via Server-Sent Events (SSE)."""
     if not payload.question.strip():
@@ -645,7 +732,7 @@ async def stream_rag(payload: RagQueryRequest, db: Session = Depends(get_db)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/rag/unload-model")
+@app.post("/rag/unload-model", dependencies=[Depends(verify_api_key)])
 async def unload_rag_model(payload: UnloadModelRequest):
     """Unloads a model from Ollama memory (RAM/VRAM) asynchronously."""
     try:

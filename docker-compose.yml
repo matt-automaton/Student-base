@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   db:
     image: pgvector/pgvector:pg15
@@ -10,7 +8,7 @@ services:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: student_base_db
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -28,14 +26,25 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg2://postgres:postgres@db:5432/student_base_db
       OLLAMA_URL: http://host.docker.internal:11434
-      ALLOWED_ORIGINS: "*"
+      ALLOWED_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,https://studentbase.shop,https://www.studentbase.shop,https://api.studentbase.shop,https://brave-ocean-0b834bb0f.3.azurestaticapps.net"
+      API_KEY: "${API_KEY}"
+      ENABLE_DOCS: "true"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: studentbase-tunnel
+    restart: always
+    network_mode: "service:backend"
+    command: tunnel run --token ${TUNNEL_TOKEN}
+    depends_on:
+      - backend
 
 volumes:
   postgres_data:
