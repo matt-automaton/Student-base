@@ -181,18 +181,28 @@ def predict_student_risk(student_data):
     return round(float(prediction_proba), 2)
 
 # Inicialización segura de extensiones y tablas en base de datos
+for ddl_cmd in [
+    "CREATE EXTENSION IF NOT EXISTS vector;",
+    "CREATE EXTENSION IF NOT EXISTS unaccent;",
+]:
+    try:
+        with engine.connect() as conn:
+            conn.execute(text(ddl_cmd))
+            conn.commit()
+    except Exception as e:
+        print(f"⚠️ Nota de extensión '{ddl_cmd}' en BD: {e}")
+
 try:
-    with engine.connect() as conn:
-        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
-        conn.commit()
     models.Base.metadata.create_all(bind=engine)
+except Exception as e:
+    print(f"⚠️ Nota al crear tablas en BD: {e}")
+
+try:
     with engine.connect() as conn:
         conn.execute(text("CREATE INDEX IF NOT EXISTS student_embeddings_hnsw_idx ON student_embeddings USING hnsw (embedding vector_cosine_ops);"))
         conn.commit()
-        conn.execute(text("CREATE EXTENSION IF NOT EXISTS unaccent;"))
-        conn.commit()
 except Exception as e:
-    print(f"⚠️ Nota de conexión a BD durante inicialización: {e}")
+    print(f"⚠️ Nota al crear índice HNSW: {e}")
 
 # --- LÓGICA DE NEGOCIO Y EXPLICABILIDAD (XAI) ---
 def calculate_risk_factors(student: Student) -> List[str]:

@@ -33,3 +33,29 @@ class StudentEmbedding(Base):
     student_id = Column(String, ForeignKey("students.student_id", ondelete="CASCADE"), primary_key=True)
     summary_text = Column(String, nullable=False)
     embedding = Column(Vector(768), nullable=False)
+
+
+class AcademicHistory(Base):
+    __tablename__ = "academic_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(String, ForeignKey("students.student_id", ondelete="CASCADE"), index=True)
+    subject_name = Column(String)
+    semester_period = Column(String)
+    final_grade = Column(Float)
+    attendance_percentage = Column(Integer)
+    status = Column(String)
+    credits = Column(Integer)
+    semester_number = Column(Integer)
+
+
+class DailyActivityLog(Base):
+    __tablename__ = "daily_activity_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(String, ForeignKey("students.student_id", ondelete="CASCADE"), index=True)
+    log_date = Column(Date)
+    lms_logins = Column(Integer)
+    campus_wifi_minutes = Column(Integer)
+    late_submissions = Column(Integer)
+
