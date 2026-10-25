@@ -11,7 +11,7 @@ const DEFAULT_WELCOME_MSG = {
   content: '¡Hola! Soy tu Copilot de StudentBase. Pregúntame sobre el rendimiento o riesgo de los estudiantes en la base.',
 };
 
-export function useRagChat(toast) {
+export function useRagChat(toast, enabled = true) {
   const [showCopilot, setShowCopilot] = useState(false);
   const [copilotStatus, setCopilotStatus] = useState(null);
   const [selectedModel, setSelectedModel] = useState('');
@@ -44,6 +44,7 @@ export function useRagChat(toast) {
   }, [chatMessages]);
 
   const fetchRagStatus = useCallback(async () => {
+    if (!enabled) return;
     try {
       const status = await getRagStatus();
       setCopilotStatus(status);
@@ -53,11 +54,15 @@ export function useRagChat(toast) {
     } catch {
       // Offline or error
     }
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
-    fetchRagStatus();
-  }, [fetchRagStatus]);
+    if (enabled) {
+      fetchRagStatus();
+    } else {
+      setCopilotStatus(null);
+    }
+  }, [enabled, fetchRagStatus]);
 
   const availableLlmModels = useMemo(() => {
     if (!copilotStatus?.all_models) return [];

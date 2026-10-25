@@ -107,7 +107,55 @@ CREATE TABLE student_embeddings (
 ```
 
 **Relación:** 1 a 1 con `students`  
-**Índice vectorial:** pgvector usa distancia coseno para búsquedas de similitud.
+**Índice vectorial:** pgvector usa distancia coseno para búsquedas de similitud con índice HNSW.
+
+---
+
+### 5. `users` — Cuentas de Acceso Institucional
+
+```sql
+CREATE TABLE users (
+    id           VARCHAR(36) PRIMARY KEY,     -- UUID v4
+    email        VARCHAR(255) UNIQUE NOT NULL,
+    display_name VARCHAR(150) NOT NULL,
+    created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    is_active    BOOLEAN DEFAULT TRUE
+);
+```
+
+---
+
+### 6. `passkey_credentials` — Llaves Criptográficas WebAuthn
+
+```sql
+CREATE TABLE passkey_credentials (
+    id            SERIAL PRIMARY KEY,
+    user_id       VARCHAR(36) REFERENCES users(id) ON DELETE CASCADE,
+    credential_id VARCHAR(512) UNIQUE NOT NULL, -- Identificador único emitido por el hardware
+    public_key    TEXT NOT NULL,                -- Clave pública COSE / PEM
+    sign_count    INTEGER DEFAULT 0 NOT NULL,   -- Contador anti-repetición (replay prevention)
+    device_name   VARCHAR(100),                 -- Ej: "Windows Hello / PC Oficina"
+    transports    VARCHAR(100),                 -- internal, usb, nfc, ble
+    aaguid        VARCHAR(64),
+    created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_used_at  TIMESTAMP
+);
+```
+
+**Relación:** 1 usuario → N credenciales biométricas / llaves FIDO2.
+
+---
+
+### 7. `auth_challenges` — Desafíos Criptográficos Efímeros
+
+```sql
+CREATE TABLE auth_challenges (
+    id         SERIAL PRIMARY KEY,
+    challenge  VARCHAR(255) UNIQUE NOT NULL,   -- Cadena aleatoria en base64url
+    email      VARCHAR(255),
+    user_id    VARCHAR(36)
+);
+```
 
 ---
 
@@ -126,9 +174,17 @@ students
     │
     └── 1:1 ──► student_embeddings
                   (summary_text, embedding vector(768))
+
+users
+    │
+    ├── 1:N ──► passkey_credentials
+    │             (credential_id, public_key, sign_count, device_name, ...)
+    │
+    └── 1:N ──► auth_challenges
+                  (challenge, email, user_id)
 ```
 
-**CASCADE DELETE:** Eliminar un estudiante elimina automáticamente todos sus registros asociados en las 3 tablas dependientes.
+**CASCADE DELETE:** Eliminar un estudiante o usuario elimina automáticamente todos sus registros asociados dependientes en cascada.
 
 ---
 

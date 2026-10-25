@@ -84,3 +84,8 @@ override.tf.json
 .env.local
 .env.*.local
 
+# Documentación de titulación y examen de grado (mantener privada en local)
+docs/memoria_titulo.md
+docs/guia_defensa_comision.md
+docs/img/
+

@@ -67,11 +67,13 @@ Este diseño garantiza que la deserción esté relacionada con múltiples factor
 
 ```python
 RandomForestClassifier(
-    n_estimators=200,       # 200 árboles de decisión
-    max_depth=10,           # Profundidad máxima por árbol
-    class_weight='balanced', # Ajusta pesos inversamente proporcional a frecuencia de clases
-    min_samples_leaf=5,     # Evita sobreajuste (no memoriza casos específicos)
-    random_state=42         # Reproducibilidad
+    n_estimators=300,               # 300 árboles de decisión
+    max_depth=12,                   # Profundidad máxima por árbol
+    class_weight={0: 1.0, 1: 1.5},  # Penaliza falsos negativos para priorizar Recall en alumnos vulnerables
+    min_samples_split=4,            # Mínimo de muestras para dividir nodo interno
+    min_samples_leaf=2,             # Mínimo de muestras en hojas (evita memorización)
+    random_state=42,                # Reproducibilidad experimental
+    n_jobs=-1                       # Paralelización multihilo en CPU
 )
 ```
 
@@ -79,7 +81,7 @@ RandomForestClassifier(
 ```python
 train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
 # 80% entrenamiento, 20% evaluación
-# stratify=y → mantiene la proporción de clases en ambos sets
+# stratify=y → mantiene la proporción exacta de clases en ambos subconjuntos
 ```
 
 ---

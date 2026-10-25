@@ -6,10 +6,27 @@ from fastapi.testclient import TestClient
 # Ensure backend directory is in path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
+# Configuración de credenciales de prueba para el test client
+TEST_API_KEY = "test_internal_ci_key_2026"
+os.environ["API_KEY"] = TEST_API_KEY
+
 from main import app, calculate_onboarding_risk, calculate_risk_factors, predict_student_risk
 from models import Student
 
 client = TestClient(app)
+client.headers.update({"X-API-Key": TEST_API_KEY})
+
+def test_unauthenticated_access_is_blocked():
+    """Verify that requests without Passkey JWT or API Key are rejected with 401 Unauthorized."""
+    unauth_client = TestClient(app)
+    # /students should require authentication
+    response = unauth_client.get("/students")
+    assert response.status_code == 401
+    assert "Acceso no autorizado" in response.json().get("detail", "")
+
+    # /admin/dashboard-stats should require authentication
+    dash_response = unauth_client.get("/admin/dashboard-stats")
+    assert dash_response.status_code == 401
 
 def test_app_initialization():
     """Verify that the FastAPI app initializes successfully and has the correct title and version."""

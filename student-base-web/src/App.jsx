@@ -5,9 +5,12 @@ import Dashboard from './components/Dashboard';
 import StudentList from './components/StudentList';
 import ChatDrawer from './components/ChatDrawer';
 import ToastContainer from './components/Toast';
+import AuthModal from './components/AuthModal';
+import LoginScreen from './components/LoginScreen';
 import { useToasts } from './hooks/useToasts';
 import { useStudents } from './hooks/useStudents';
 import { useRagChat } from './hooks/useRagChat';
+import { usePasskeyAuth } from './hooks/usePasskeyAuth';
 import './App.css';
 
 function App() {
@@ -34,7 +37,24 @@ function App() {
   const toastsHook = useToasts();
   const { toasts, removeToast } = toastsHook;
 
-  // Students Management Hook
+  // Passkey Authentication Hook (determina si el usuario ya está autenticado)
+  const {
+    user,
+    isAuthenticated,
+    authLoading,
+    authenticating,
+    showAuthModal,
+    setShowAuthModal,
+    authMode,
+    setAuthMode,
+    isWebAuthnSupported,
+    loginWithPasskey,
+    registerWithPasskey,
+    logout,
+    revokePasskey,
+  } = usePasskeyAuth(toastsHook);
+
+  // Students Management Hook (solo consulta datos al backend si isAuthenticated es true)
   const {
     students,
     loading: studentsLoading,
@@ -54,9 +74,9 @@ function App() {
     handleSaveStudent,
     handleDelete,
     handleExcelUpload,
-  } = useStudents(toastsHook);
+  } = useStudents(toastsHook, isAuthenticated);
 
-  // Copilot RAG Hook
+  // Copilot RAG Hook (solo consulta estado de IA al backend si isAuthenticated es true)
   const {
     showCopilot,
     setShowCopilot,
@@ -72,7 +92,7 @@ function App() {
     handleModelChange,
     handleClearChat,
     handleSendMessage,
-  } = useRagChat(toastsHook);
+  } = useRagChat(toastsHook, isAuthenticated);
 
   const handleSelectStudent = useCallback(
     (id) => {
@@ -103,6 +123,24 @@ function App() {
     [handleExcelUpload]
   );
 
+  // Require Passkey authentication before entering the application
+  if (!isAuthenticated) {
+    return (
+      <>
+        <ToastContainer toasts={toasts} onClose={removeToast} />
+        <LoginScreen
+          onLogin={loginWithPasskey}
+          onRegister={registerWithPasskey}
+          authenticating={authenticating}
+          authLoading={authLoading}
+          isWebAuthnSupported={isWebAuthnSupported}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="container">
       {/* Toast Notification Layer */}
@@ -122,6 +160,29 @@ function App() {
           >
             {darkMode ? '☀️' : '🌙'}
           </button>
+        </div>
+
+        {/* User Profile & Passkey Status */}
+        <div className="sidebar-auth-section">
+          <div
+            className="auth-user-card"
+            onClick={() => {
+              setAuthMode('manage');
+              setShowAuthModal(true);
+            }}
+            title="Administrar mis Passkeys / Cerrar sesión"
+          >
+            <div className="auth-user-meta">
+              <div className="auth-avatar">
+                {(user?.display_name || user?.email || 'U').charAt(0).toUpperCase()}
+              </div>
+              <div className="auth-user-texts">
+                <span className="auth-user-name">{user?.display_name || user?.email}</span>
+                <span className="auth-user-badge">🟢 Passkey Activo</span>
+              </div>
+            </div>
+            <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }} title="Configuración de Passkeys">⚙️</span>
+          </div>
         </div>
 
         <div className="sidebar-actions">
@@ -219,6 +280,21 @@ function App() {
         studentData={editingStudentData}
         onClose={() => setShowModal(false)}
         onSave={handleSaveStudent}
+      />
+
+      {/* Modal for Passkey / Phone WebAuthn Authentication */}
+      <AuthModal
+        isOpen={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        mode={authMode}
+        onModeChange={setAuthMode}
+        user={user}
+        authenticating={authenticating}
+        onLogin={loginWithPasskey}
+        onRegister={registerWithPasskey}
+        onLogout={logout}
+        onRevokePasskey={revokePasskey}
+        isWebAuthnSupported={isWebAuthnSupported}
       />
     </div>
   );

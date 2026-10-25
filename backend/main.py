@@ -12,18 +12,33 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import case, func, text
 from sqlalchemy.orm import Session
 
+from auth_service import (
+    create_access_token,
+    generate_passkey_login_options,
+    generate_passkey_registration_options,
+    get_current_user,
+    get_current_user_optional,
+    verify_passkey_login,
+    verify_passkey_registration,
+)
 from database import SessionLocal, engine
 import models
-from models import Student
+from models import PasskeyCredential, Student, User
 import rag_service
 from schemas import (
+    AuthResponseSchema,
     DashboardStatsResponse,
+    PasskeyLoginOptionsRequest,
+    PasskeyLoginVerifyRequest,
+    PasskeyRegisterOptionsRequest,
+    PasskeyRegisterVerifyRequest,
     RagQueryRequest,
     RagSyncRequest,
     StudentCreate,
     StudentResponseSchema,
     StudentUpdate,
     UnloadModelRequest,
+    UserResponseSchema,
 )
 
 # Helper for background tasks
@@ -90,17 +105,35 @@ def get_client_ip(request: Request) -> str:
 
 API_KEY = os.getenv("API_KEY", os.getenv("STUDENTBASE_API_KEY", "")).strip()
 
-def verify_api_key(request: Request):
-    """Verifica la API Key en operaciones críticas para prevenir manipulación externa."""
-    if not API_KEY:
-        return True
-    key = request.headers.get("X-API-Key") or request.query_params.get("api_key")
-    if not key or key != API_KEY:
-        raise HTTPException(
-            status_code=401,
-            detail="Acceso no autorizado: Cabecera 'X-API-Key' requerida o inválida."
-        )
-    return True
+async def require_auth(
+    request: Request,
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    """
+    Control de Acceso Unificado (Fail-Closed):
+    Permite el acceso si:
+    1. El usuario está autenticado con su sesión Passkey (Bearer token JWT), O
+    2. Se proporciona una cabecera 'X-API-Key' válida para tareas de backend/integración externa.
+    """
+    # 1. Acceso vía sesión de usuario (Passkey)
+    if current_user:
+        return current_user
+
+    # 2. Acceso vía API Key de sistema (solo si API_KEY está configurada y coincide)
+    if API_KEY:
+        key = request.headers.get("X-API-Key") or request.query_params.get("api_key")
+        if key and key == API_KEY:
+            return {"system": True}
+
+    # Denegación explícita (Fail-Closed)
+    raise HTTPException(
+        status_code=401,
+        detail="Acceso no autorizado. Inicia sesión con tu Passkey o provee credenciales válidas.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+# Alias para compatibilidad
+verify_api_key = require_auth
 
 def check_rag_rate_limit(request: Request):
     ip = get_client_ip(request)
@@ -129,6 +162,7 @@ is_wildcard = allowed_origins == ["*"]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins if not is_wildcard else ["*"],
+    allow_origin_regex=r"^https://.*\.azurestaticapps\.net$" if not is_wildcard else None,
     allow_credentials=not is_wildcard,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -270,13 +304,108 @@ def calculate_onboarding_risk(entry_score: int, socioeconomic_level: str) -> flo
     # El riesgo no puede superar 1.0 (100%)
     return min(risk_score, 1.0)
 
-# --- RUTAS (ENDPOINTS) ---
+# --- RUTAS DE AUTENTICACIÓN (PASSKEYS / WEBAUTHN) ---
+
+@app.post("/api/v1/auth/register/options")
+def passkey_register_options(req: PasskeyRegisterOptionsRequest, request: Request, db: Session = Depends(get_db)):
+    """Genera las opciones criptográficas para registrar un Passkey en el navegador o teléfono móvil."""
+    try:
+        client_origin = request.headers.get("origin") or request.headers.get("referer")
+        options = generate_passkey_registration_options(
+            db=db,
+            email=req.email,
+            display_name=req.display_name,
+            client_origin=client_origin,
+        )
+        return options
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error generando opciones de registro: {e}")
+
+
+@app.post("/api/v1/auth/register/verify", response_model=AuthResponseSchema)
+def passkey_register_verify(req: PasskeyRegisterVerifyRequest, request: Request, db: Session = Depends(get_db)):
+    """Verifica y almacena el nuevo Passkey creado desde el dispositivo del usuario y genera un JWT."""
+    client_origin = request.headers.get("origin") or request.headers.get("referer")
+    user = verify_passkey_registration(
+        db=db,
+        email=req.email,
+        credential_data=req.credential,
+        device_name=req.device_name,
+        display_name=req.display_name,
+        client_origin=client_origin,
+    )
+    token = create_access_token(user_id=user.id, email=user.email)
+    return {
+        "user": user,
+        "token": token,
+        "message": "Passkey registrado exitosamente. Sesión iniciada.",
+    }
+
+
+@app.post("/api/v1/auth/login/options")
+def passkey_login_options(req: PasskeyLoginOptionsRequest, request: Request, db: Session = Depends(get_db)):
+    """Genera el desafío (Challenge) para autenticarse con el Passkey registrado."""
+    try:
+        client_origin = request.headers.get("origin") or request.headers.get("referer")
+        options = generate_passkey_login_options(
+            db=db,
+            email=req.email,
+            client_origin=client_origin,
+        )
+        return options
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error generando opciones de autenticación: {e}")
+
+
+@app.post("/api/v1/auth/login/verify", response_model=AuthResponseSchema)
+def passkey_login_verify(req: PasskeyLoginVerifyRequest, request: Request, db: Session = Depends(get_db)):
+    """Valida la firma criptográfica emitida por el teléfono o dispositivo y abre la sesión."""
+    client_origin = request.headers.get("origin") or request.headers.get("referer")
+    user = verify_passkey_login(
+        db=db,
+        credential_data=req.credential,
+        email=req.email,
+        client_origin=client_origin,
+    )
+    token = create_access_token(user_id=user.id, email=user.email)
+    return {
+        "user": user,
+        "token": token,
+        "message": "Autenticación biométrica exitosa. ¡Bienvenido!",
+    }
+
+
+@app.get("/api/v1/auth/me", response_model=UserResponseSchema)
+def get_auth_me(current_user: User = Depends(get_current_user)):
+    """Retorna la información del usuario autenticado y sus Passkeys vinculados."""
+    return current_user
+
+
+@app.delete("/api/v1/auth/passkeys/{passkey_id}")
+def delete_passkey(passkey_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Permite revocar un Passkey registrado por el usuario."""
+    cred = db.query(PasskeyCredential).filter(
+        PasskeyCredential.id == passkey_id,
+        PasskeyCredential.user_id == current_user.id,
+    ).first()
+    if not cred:
+        raise HTTPException(status_code=404, detail="Credencial Passkey no encontrada.")
+    db.delete(cred)
+    db.commit()
+    return {"status": "ok", "message": "Passkey revocado exitosamente."}
+
+
+# --- RUTAS DE NEGOCIO (ESTUDIANTES & RAG) ---
 
 @app.get("/")
 def read_root():
     return {"status": "Online", "system": "StudentBase Academic System", "message": "Sistema de Retención Estudiantil Operativo."}
 
-@app.get("/students", response_model=List[StudentResponseSchema])
+@app.get("/students", response_model=List[StudentResponseSchema], dependencies=[Depends(require_auth)])
 def get_students(
     limit: Optional[int] = Query(None, description="Número máximo de registros a retornar"),
     offset: Optional[int] = Query(0, description="Número de registros a omitir"),
@@ -322,7 +451,7 @@ def get_students(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.get("/risk-map")
+@app.get("/risk-map", dependencies=[Depends(require_auth)])
 def get_risk_map(db: Session = Depends(get_db)):
     """Trae los datos críticos para el gráfico de riesgo."""
     try:
@@ -362,7 +491,7 @@ def get_risk_map(db: Session = Depends(get_db)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.get("/admin/dashboard-stats", response_model=DashboardStatsResponse)
+@app.get("/admin/dashboard-stats", response_model=DashboardStatsResponse, dependencies=[Depends(require_auth)])
 def get_dashboard_stats(db: Session = Depends(get_db)):
     """Genera métricas consolidadas y distribuciones para el dashboard analítico usando agregaciones SQL optimizadas."""
     try:
@@ -478,7 +607,7 @@ def create_student(
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
 
-@app.get("/students/{student_id}", response_model=StudentResponseSchema)
+@app.get("/students/{student_id}", response_model=StudentResponseSchema, dependencies=[Depends(require_auth)])
 def read_student(student_id: str, db: Session = Depends(get_db)):
     """Busca un estudiante específico por su ID."""
     student = db.query(Student).filter(Student.student_id == student_id).first()
@@ -601,18 +730,29 @@ def recalculate_all_risks(db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/upload-students", dependencies=[Depends(verify_api_key)])
+@app.post("/upload-students", dependencies=[Depends(require_auth)])
 async def upload_students(
     file: UploadFile = File(...), 
     background_tasks: BackgroundTasks = BackgroundTasks(),
     db: Session = Depends(get_db)
 ):
     """
-    Recibe un Excel, lo lee con Pandas y carga los alumnos masivamente.
+    Recibe un Excel, valida extensión y tamaño, lo lee con Pandas y carga los alumnos masivamente.
     Sincroniza los embeddings en segundo plano si se insertan nuevos registros.
     """
+    filename = (file.filename or "").lower()
+    if not (filename.endswith(".xlsx") or filename.endswith(".xls")):
+        raise HTTPException(status_code=400, detail="Formato no admitido. Solo se permiten archivos Excel (.xlsx o .xls).")
+
+    MAX_FILE_SIZE = 15 * 1024 * 1024  # Máx 15 MB para mitigar ataques de denegación de servicio (DoS / OOM)
+    contents = await file.read(MAX_FILE_SIZE + 1)
+    if len(contents) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail="El archivo excede el tamaño máximo permitido (15 MB)."
+        )
+
     try:
-        contents = await file.read()
         df = pd.read_excel(io.BytesIO(contents))
         
         required_columns = ["student_id", "first_name", "last_name", "email", "socioeconomic_level", "entry_score"]
@@ -676,7 +816,7 @@ async def upload_students(
 
 # --- RAG ENDPOINTS ---
 
-@app.get("/rag/status")
+@app.get("/rag/status", dependencies=[Depends(require_auth)])
 async def get_rag_status(db: Session = Depends(get_db)):
     """Checks the local Ollama RAG integration status asynchronously."""
     try:
@@ -701,7 +841,7 @@ async def sync_rag_embeddings(payload: Optional[RagSyncRequest] = None, force: O
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/rag/query", dependencies=[Depends(check_rag_rate_limit)])
+@app.post("/rag/query", dependencies=[Depends(check_rag_rate_limit), Depends(require_auth)])
 async def query_rag(payload: RagQueryRequest, db: Session = Depends(get_db)):
     """Queries the local vector database and LLM to answer retention questions asynchronously."""
     if not payload.question.strip():
@@ -713,7 +853,7 @@ async def query_rag(payload: RagQueryRequest, db: Session = Depends(get_db)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/rag/stream", dependencies=[Depends(check_rag_rate_limit)])
+@app.post("/rag/stream", dependencies=[Depends(check_rag_rate_limit), Depends(require_auth)])
 async def stream_rag(payload: RagQueryRequest, db: Session = Depends(get_db)):
     """Streams the local RAG answer in real-time token by token via Server-Sent Events (SSE)."""
     if not payload.question.strip():

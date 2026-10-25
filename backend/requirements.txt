@@ -11,3 +11,5 @@ httpx
 pydantic
 faker
 python-multipart
+webauthn
+pyjwt

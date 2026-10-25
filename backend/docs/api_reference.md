@@ -371,3 +371,125 @@ Solicita a Ollama descargar un modelo LLM de la memoria RAM/VRAM del servidor, l
   "success": true
 }
 ```
+
+---
+
+## 5. Autenticación Criptográfica Passwordless (WebAuthn / Passkeys)
+
+StudentBase implementa el estándar W3C **WebAuthn / FIDO2** para autenticación biométrica y por llave de seguridad (Touch ID, Windows Hello, YubiKey), eliminando contraseñas vulnerables a phishing y fuerza bruta.
+
+### POST `/api/v1/auth/register/options`
+
+Genera el desafío criptográfico (*Challenge*) y parámetros para registrar una nueva Passkey desde el navegador del usuario.
+
+**Cuerpo de la Petición (`application/json`):**
+```json
+{
+  "email": "coordinador@duocuc.cl",
+  "display_name": "Coordinador Académico"
+}
+```
+
+**Respuesta Exitosa (200 OK):** Objeto PublicKeyCredentialCreationOptions con `challenge`, `rp` (Relying Party), `user` y algoritmos soportados (ES256, RS256).
+
+---
+
+### POST `/api/v1/auth/register/verify`
+
+Valida la credencial pública firmada por el enclave de seguridad del dispositivo del usuario y emite un token JWT.
+
+**Cuerpo de la Petición (`application/json`):**
+```json
+{
+  "email": "coordinador@duocuc.cl",
+  "display_name": "Coordinador Académico",
+  "device_name": "Windows Hello / PC Oficina",
+  "credential": { ... }
+}
+```
+
+**Respuesta Exitosa (200 OK):**
+```json
+{
+  "user": {
+    "id": "a1b2c3d4-...",
+    "email": "coordinador@duocuc.cl",
+    "display_name": "Coordinador Académico"
+  },
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "message": "Passkey registrado exitosamente. Sesión iniciada."
+}
+```
+
+---
+
+### POST `/api/v1/auth/login/options`
+
+Genera el desafío criptográfico (*Challenge*) para iniciar sesión con una Passkey previamente vinculada.
+
+**Cuerpo de la Petición (`application/json`):**
+```json
+{
+  "email": "coordinador@duocuc.cl"
+}
+```
+
+**Respuesta Exitosa (200 OK):** Objeto PublicKeyCredentialRequestOptions con el `challenge` a firmar por el hardware.
+
+---
+
+### POST `/api/v1/auth/login/verify`
+
+Valida la aserción criptográfica firmada por el dispositivo del usuario mediante su clave privada y devuelve el token JWT de acceso.
+
+**Cuerpo de la Petición (`application/json`):**
+```json
+{
+  "email": "coordinador@duocuc.cl",
+  "credential": { ... }
+}
+```
+
+**Respuesta Exitosa (200 OK):** Mismo formato que `POST /api/v1/auth/register/verify`.
+
+---
+
+### GET `/api/v1/auth/me`
+
+Retorna el perfil del usuario activo autenticado mediante el encabezado `Authorization: Bearer <JWT_TOKEN>`.
+
+**Headers Requeridos:** `Authorization: Bearer <token>`
+
+**Respuesta Exitosa (200 OK):**
+```json
+{
+  "id": "a1b2c3d4-...",
+  "email": "coordinador@duocuc.cl",
+  "display_name": "Coordinador Académico",
+  "credentials": [
+    {
+      "id": 1,
+      "device_name": "MacBook Pro Touch ID",
+      "created_at": "2026-10-20T10:00:00Z",
+      "last_used_at": "2026-10-26T15:30:00Z"
+    }
+  ]
+}
+```
+
+---
+
+### DELETE `/api/v1/auth/passkeys/{passkey_id}`
+
+Revoca una credencial Passkey específica registrada por el usuario.
+
+**Parámetros de Ruta:** `passkey_id` (integer, obligatorio)  
+**Headers Requeridos:** `Authorization: Bearer <token>`
+
+**Respuesta Exitosa (200 OK):**
+```json
+{
+  "message": "Passkey eliminado correctamente.",
+  "success": true
+}
+```

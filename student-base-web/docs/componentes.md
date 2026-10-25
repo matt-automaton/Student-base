@@ -17,14 +17,17 @@ El frontend está estructurado bajo un patrón de **separación de responsabilid
 
 ```
 App (Raíz - Layout & Orquestación)
+├── LoginScreen (Pantalla de bienvenida y autenticación biométrica Passkey FIDO2)
 ├── ToastContainer (Notificaciones flotantes globales)
+├── AuthModal (Gestión y registro de llaves Passkey vinculadas al usuario)
 ├── Sidebar (Barra de navegación y gestión)
 │   ├── SidebarHeader (Título + Toggle Modo Oscuro / Claro)
 │   ├── SidebarActions
 │   │   ├── Botón "+ Nuevo Alumno" (Abre StudentModal en modo 'create')
 │   │   ├── Botón "Importar Excel" (Input tipo file oculto para carga masiva)
 │   │   ├── Botón "Dashboard General" (Alterna vista entre Detalle y Métricas)
-│   │   └── Botón "Copilot IA (RAG)" (Abre ChatDrawer lateral)
+│   │   ├── Botón "Copilot IA (RAG)" (Abre ChatDrawer lateral)
+│   │   └── Botón "Seguridad / Passkeys" (Abre AuthModal)
 │   ├── SearchInput (Filtrado en memoria por Nombre o RUT)
 │   └── StudentList (Contenedor virtualizado con scroll infinito)
 │       └── StudentListItem (×N, memoizado para alta eficiencia)
@@ -96,6 +99,19 @@ Sistema ligero de notificaciones contextuales tipo Toast.
 - `toasts`: Arreglo de toasts activos (`{ id, message, type: 'success' | 'error' | 'info' }`).
 - `addToast(message, type, duration = 4000)`: Agrega una nueva notificación y programa su auto-cierre.
 - `removeToast(id)`: Remueve manualmente una notificación por su ID.
+
+### 3.4 `usePasskeyAuth(toastsHook)` (`src/hooks/usePasskeyAuth.js`)
+
+Gestor de autenticación biométrica y criptográfica basada en el estándar W3C WebAuthn / FIDO2.
+- `user`: Datos del usuario autenticado (`{ id, email, display_name }`).
+- `token`: Token JWT activo emitido por el backend tras validar la firma biométrica.
+- `isAuthenticated`: Booleano que indica si existe una sesión válida (persistida en `localStorage`).
+- `loading`: Booleano que indica operaciones criptográficas en proceso.
+- `showAuthModal`: Controla la apertura del modal de administración de Passkeys.
+- `loginWithPasskey(email)`: Solicita el desafío al backend y ejecuta la verificación biométrica del hardware (Windows Hello, Touch ID, PIN o YubiKey).
+- `registerPasskey(email, displayName, deviceName)`: Enrola un nuevo dispositivo criptográfico en la cuenta.
+- `logout()`: Cierra la sesión, limpia el token de `localStorage` y regresa a la pantalla de bienvenida.
+- `deletePasskey(passkeyId)`: Revoca una llave de seguridad registrada.
 
 ---
 
@@ -173,6 +189,20 @@ Ventana modal para la matriculación de nuevos estudiantes o la edición de dato
 ### 4.7 `Toast.jsx` (`src/components/Toast.jsx`)
 
 Contenedor de notificaciones flotantes en la esquina superior derecha de la pantalla. Provee confirmación visual tras operaciones como subida de Excel, creación de alumnos, eliminación o sincronización RAG.
+
+### 4.8 `LoginScreen.jsx` (`src/components/LoginScreen.jsx`)
+
+Pantalla de bienvenida y control de acceso institucional cuando el usuario no posee una sesión activa.
+- Permite seleccionar el perfil o ingresar correo institucional.
+- Dispara el flujo de desafío y aserción biométrica del estándar W3C WebAuthn (`loginWithPasskey`).
+- Si el usuario no posee llaves registradas, le asiste para enrolar su primera Passkey.
+
+### 4.9 `AuthModal.jsx` (`src/components/AuthModal.jsx`)
+
+Modal de administración de llaves criptográficas y seguridad de la cuenta.
+- Permite vincular nuevos dispositivos (Touch ID, Windows Hello, teléfonos móviles vía código QR o YubiKey) mediante `registerPasskey`.
+- Lista las llaves activas, mostrando su nombre de dispositivo, fecha de enrolamiento y última fecha de uso.
+- Permite revocar credenciales comprometidas o en desuso mediante `deletePasskey`.
 
 ---
 

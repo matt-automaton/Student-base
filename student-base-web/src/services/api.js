@@ -2,13 +2,25 @@
 import { matchesStudentQuery } from '../utils/text';
 
 const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
-const API_KEY = import.meta.env.VITE_API_KEY || "";
 
-// Helper para adjuntar X-API-Key de forma segura en las peticiones
+export const getAuthToken = () => {
+  return localStorage.getItem('passkey_auth_token') || '';
+};
+
+export const setAuthToken = (token) => {
+  if (token) {
+    localStorage.setItem('passkey_auth_token', token);
+  } else {
+    localStorage.removeItem('passkey_auth_token');
+  }
+};
+
+// Helper para adjuntar JWT Bearer de forma segura en las peticiones autenticadas
 const getAuthHeaders = (extra = {}) => {
   const headers = { ...extra };
-  if (API_KEY) {
-    headers["X-API-Key"] = API_KEY;
+  const token = getAuthToken();
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
   }
   return headers;
 };
@@ -315,8 +327,93 @@ export const getDashboardStats = async () => {
     }
   }
 };
-
 // Helper since JSON is native in browsers
 function jsonRequestHelper(obj) {
   return JSON.stringify(obj);
-}
+}
+
+// --- WEBAUTHN / PASSKEY SERVICES ---
+
+export const getPasskeyRegisterOptions = async (email, displayName) => {
+  const response = await fetch(`${API_URL}/api/v1/auth/register/options`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: jsonRequestHelper({ email, display_name: displayName }),
+  });
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.detail || "Error al generar opciones de registro de Passkey");
+  }
+  return await response.json();
+};
+
+export const verifyPasskeyRegister = async (email, credential, deviceName, displayName) => {
+  const response = await fetch(`${API_URL}/api/v1/auth/register/verify`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: jsonRequestHelper({
+      email,
+      credential,
+      device_name: deviceName || "Teléfono / Dispositivo",
+      display_name: displayName,
+    }),
+  });
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.detail || "Error al verificar y guardar el Passkey");
+  }
+  return await response.json();
+};
+
+export const getPasskeyLoginOptions = async (email) => {
+  const response = await fetch(`${API_URL}/api/v1/auth/login/options`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: jsonRequestHelper({ email: email || null }),
+  });
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.detail || "Error al generar opciones de inicio de sesión");
+  }
+  return await response.json();
+};
+
+export const verifyPasskeyLogin = async (credential, email) => {
+  const response = await fetch(`${API_URL}/api/v1/auth/login/verify`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: jsonRequestHelper({ credential, email: email || null }),
+  });
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.detail || "Error al validar el Passkey");
+  }
+  return await response.json();
+};
+
+export const getCurrentUser = async () => {
+  const response = await fetch(`${API_URL}/api/v1/auth/me`, {
+    headers: getAuthHeaders(),
+  });
+  if (!response.ok) {
+    if (response.status === 401) {
+      setAuthToken(null);
+      return null;
+    }
+    throw new Error("No se pudo obtener el usuario actual");
+  }
+  return await response.json();
+};
+
+export const deletePasskey = async (passkeyId) => {
+  const response = await fetch(`${API_URL}/api/v1/auth/passkeys/${passkeyId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+  });
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.detail || "Error al revocar el Passkey");
+  }
+  return await response.json();
+};
+
