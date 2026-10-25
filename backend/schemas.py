@@ -1,4 +1,5 @@
-from typing import List, Optional
+import datetime
+from typing import List, Optional, Union
 
 from pydantic import BaseModel
 
@@ -106,3 +107,52 @@ class RagSyncRequest(BaseModel):
 
 class UnloadModelRequest(BaseModel):
     model: Optional[str] = None
+
+
+# Passkey / WebAuthn Schemas
+class PasskeyRegisterOptionsRequest(BaseModel):
+    email: str
+    display_name: Optional[str] = None
+
+
+class PasskeyRegisterVerifyRequest(BaseModel):
+    email: str
+    display_name: Optional[str] = None
+    credential: dict
+    device_name: Optional[str] = "Teléfono / Dispositivo"
+
+
+class PasskeyLoginOptionsRequest(BaseModel):
+    email: Optional[str] = None
+
+
+class PasskeyLoginVerifyRequest(BaseModel):
+    credential: dict
+    email: Optional[str] = None
+
+
+class PasskeyCredentialSchema(BaseModel):
+    id: int
+    device_name: str
+    created_at: Optional[Union[datetime.datetime, str]] = None
+    last_used_at: Optional[Union[datetime.datetime, str]] = None
+
+    class Config:
+        from_attributes = True
+
+
+class UserResponseSchema(BaseModel):
+    id: str
+    email: str
+    display_name: str
+    created_at: Optional[Union[datetime.datetime, str]] = None
+    credentials: Optional[List[PasskeyCredentialSchema]] = []
+
+    class Config:
+        from_attributes = True
+
+
+class AuthResponseSchema(BaseModel):
+    user: UserResponseSchema
+    token: str
+    message: str = "Autenticación exitosa"
