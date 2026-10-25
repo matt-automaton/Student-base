@@ -2,7 +2,6 @@ import os
 import joblib
 import pandas as pd
 from sqlalchemy import create_engine, text
-from sqlalchemy.orm import Session
 
 # Database connection
 db_url = os.getenv("DATABASE_URL", "postgresql+psycopg2://postgres:postgres@db:5432/student_base_db")
