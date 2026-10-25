@@ -129,9 +129,7 @@ async def check_rag_status():
     # Priority: 1. mistral-nemo (Q4/standard), 2. mistral-nemo (Q8), 3. llama3.1, 4. llama3, 5. mistral, 6. anything else available
     selected_llm = None
     for name in models:
-        if "nomic" in name or "embed" in name:
-            continue
-        if "mistral-nemo" in name and "q8" not in name:
+        if "mistral-nemo-rag" in name:
             selected_llm = name
             break
 
@@ -283,10 +281,16 @@ def create_student_summary(db: Session, student: Student) -> str:
         low_subjects.append("Inglés")
         
     # Recommendation flavor
-    if student.predicted_risk_score > 0.50:
+    has_critical_factor = (
+        (student.predicted_risk_score is not None and student.predicted_risk_score >= 0.40) or
+        (student.attendance is not None and student.attendance < 60) or
+        bool(failed_subjects)
+    )
+    if has_critical_factor:
         subjects_str = ", ".join(low_subjects) if low_subjects else "las asignaturas descendidas"
+        risk_pct = int(student.predicted_risk_score * 100) if student.predicted_risk_score is not None else 0
         summary += (
-            f"\nObservación del Sistema: El estudiante presenta un RIESGO CRÍTICO de deserción del {int(student.predicted_risk_score * 100)}%. "
+            f"\nObservación del Sistema: El estudiante presenta un factor de RIESGO PRIORITARIO / CRÍTICO de deserción del {risk_pct}%. "
             f"Se aconseja encarecidamente agendar tutorías académicas prioritarias en {subjects_str}, "
             f"y realizar seguimiento psicológico/social dado su perfil de asistencia del {student.attendance}%."
         )
@@ -567,10 +571,12 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
         if specific_students:
             matches = []
             for s in specific_students:
+                summary = create_student_summary(db, s)
                 emb = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == s.student_id).first()
                 if not emb:
-                    summary = create_student_summary(db, s)
                     emb = StudentEmbedding(student_id=s.student_id, summary_text=summary)
+                else:
+                    emb.summary_text = summary
                 matches.append((emb, s))
             return matches, False, ""
 
@@ -925,7 +931,7 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
     # Extract number if present in query, default to limit
     extracted_nums = [int(n) for n in re.findall(r'\b\d+\b', question)]
     query_limit = extracted_nums[0] if extracted_nums else limit
-    query_limit = max(1, min(query_limit, 20))
+    query_limit = max(1, min(query_limit, 50))
 
     # Try structured intent routing first (including student entity extraction and conversational history)
     matches, is_aggregate_query, agg_context = _try_structured_intent_routing(db, question, query_limit, history=history)
@@ -965,7 +971,8 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
     sources = []
     
     for emb, student in matches:
-        context_chunks.append(emb.summary_text)
+        summary = create_student_summary(db, student)
+        context_chunks.append(summary)
         sources.append({
             "student_id": student.student_id,
             "first_name": student.first_name,
@@ -1010,7 +1017,7 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
                     "messages": messages_for_llm,
                     "stream": False,
                     "options": {
-                        "num_ctx": 8192
+                        "num_ctx": 16384
                     }
                 },
                 timeout=60.0
@@ -1047,7 +1054,7 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
                         "prompt": full_prompt,
                         "stream": False,
                         "options": {
-                            "num_ctx": 8192
+                            "num_ctx": 16384
                         }
                     },
                     timeout=60.0
@@ -1099,7 +1106,7 @@ async def stream_rag_copilot(
     # Extract query limit
     extracted_nums = [int(n) for n in re.findall(r'\b\d+\b', question)]
     query_limit = extracted_nums[0] if extracted_nums else limit
-    query_limit = max(1, min(query_limit, 20))
+    query_limit = max(1, min(query_limit, 50))
 
     # Structured intent routing or vector search (including student entity extraction and conversational history)
     matches, is_aggregate_query, agg_context = _try_structured_intent_routing(db, question, query_limit, history=history)
@@ -1124,7 +1131,8 @@ async def stream_rag_copilot(
 
     if matches:
         for emb, student in matches:
-            context_chunks.append(emb.summary_text)
+            summary = create_student_summary(db, student)
+            context_chunks.append(summary)
             sources.append({
                 "student_id": student.student_id,
                 "first_name": student.first_name,
@@ -1182,7 +1190,7 @@ async def stream_rag_copilot(
                     "model": target_model,
                     "messages": messages_for_llm,
                     "stream": True,
-                    "options": {"num_ctx": 8192}
+                    "options": {"num_ctx": 16384}
                 }
             ) as response:
                 if response.status_code == 200:

@@ -123,7 +123,7 @@ async def add_security_headers(request: Request, call_next):
 
 # Configuración de CORS parametrizable
 allowed_origins_raw = os.getenv("ALLOWED_ORIGINS", "*")
-allowed_origins = [o.strip() for o in allowed_origins_raw.split(",") if o.strip()]
+allowed_origins = [o.strip().rstrip("/") for o in allowed_origins_raw.split(",") if o.strip()]
 is_wildcard = allowed_origins == ["*"]
 
 app.add_middleware(
