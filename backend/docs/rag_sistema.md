@@ -22,40 +22,35 @@
 
 ## 2. Diagrama de la Arquitectura RAG
 
-![Diagrama de la Arquitectura RAG](../img/rag_pipeline_diagram.png)
-
-<details open>
-<summary>📐 Ver definición en diagrama Mermaid</summary>
-
 ```mermaid
 flowchart TD
-    subgraph INDEX["🔵 Flujo 1: Indexación y Sincronización Asíncrona"]
+    subgraph INDEX["Flujo 1: Indexación y Sincronización Asíncrona"]
         direction TB
-        A[("PostgreSQL<br/>(students)")] --> B["Generar Resumen Textual Enriquecido<br/>create_student_summary()"]
-        B --> C["Ollama Local<br/>(nomic-embed-text)"]
+        A[("PostgreSQL\nstudents + history + logs")] --> B["Generar Resumen Textual Enriquecido\ncreate_student_summary()"]
+        B --> C["Ollama Local\n(nomic-embed-text)"]
         C --> D["Vector de 768 dimensiones"]
-        D --> E[("student_embeddings<br/>(PostgreSQL pgvector + HNSW)")]
+        D --> E[("student_embeddings\nPostgreSQL pgvector + HNSW")]
     end
 
-    subgraph QUERY["🟢 Flujo 2: Inferencia Híbrida y Streaming SSE"]
+    subgraph QUERY["Flujo 2: Inferencia Híbrida y Streaming SSE"]
         direction TB
-        Q["👤 Pregunta del Docente en Lenguaje Natural"] --> INT{"Detección de Intención<br/>(Heurística / Semántica)"}
-        
-        INT -->|Pregunta Cuantitativa / Conteo| SQL["Consultas SQL Agregadas Directas<br/>(COUNT, AVG, MAX, GROUP BY)"]
-        INT -->|Pregunta de Ranking Extremo| RNK["Consultas SQL Ordenadas<br/>(ORDER BY risk DESC / attendance ASC)"]
-        INT -->|Pregunta Cualitativa / Perfil| SEM["Búsqueda Vectorial Semántica<br/>Cosine Distance en pgvector con índice HNSW"]
-        
+        Q["Pregunta del Docente en Lenguaje Natural"] --> INT{"Detección de Intención\n(Heurística / Semántica)"}
+
+        INT -->|Pregunta Cuantitativa / Conteo| SQL["Consultas SQL Agregadas Directas\n(COUNT, AVG, MAX, GROUP BY)"]
+        INT -->|Pregunta de Ranking Extremo| RNK["Consultas SQL Ordenadas\n(ORDER BY risk DESC / attendance ASC)"]
+        INT -->|Pregunta Nominal| NOM["Búsqueda por Nombre + Historial\n(unaccent / regex)"]
+        INT -->|Pregunta Cualitativa / Perfil| SEM["Búsqueda Vectorial Semántica\nCosine Distance en pgvector con HNSW"]
+
         SQL --> CTX["Construcción de Contexto Delimitado"]
         RNK --> CTX
+        NOM --> CTX
         SEM --> CTX
-        
+
         CTX --> PRM["Inyección en System Prompt + Historial Multiturno"]
-        PRM --> LLM["🤖 Inferencia con LLM en Ollama<br/>(mistral-nemo / llama3.1)"]
-        LLM --> SSE["📡 Streaming Token a Token (Server-Sent Events)<br/>event: sources ➔ event: token ➔ event: done"]
+        PRM --> LLM["Inferencia con LLM en Ollama\n(mistral-nemo / llama3.1)"]
+        LLM --> SSE["Streaming Token a Token (SSE)\nevent: sources -> token -> done"]
     end
 ```
-
-</details>
 
 ---
 
@@ -71,8 +66,9 @@ Para que un vector capture fielmente la situación del alumno, se construye una 
 - Actividad en campus: Inicios de sesión en LMS, uso de WiFi institucional y entregas atrasadas.
 
 ### 3.2 Generación de Embeddings
-- El texto es enviado al endpoint local de Ollama: `POST http://localhost:11434/api/embeddings`.
-- Modelo utilizado: **`nomic-embed-text`**, el cual genera representaciones densas de **768 dimensiones**.
+- La URL de Ollama se resuelve dinámicamente mediante `get_ollama_url()` (`OLLAMA_URL`, `host.docker.internal:11434`, gateway WSL2 o `http://localhost:11434`).
+- El texto es enviado al endpoint local `/api/embeddings` (con fallback automático a `/api/embed`).
+- Modelo utilizado: **`nomic-embed-text`**, el cual genera representaciones densas de **768 dimensiones** (usando prefijos `search_document:` al indexar y `search_query:` al consultar).
 - Los vectores se persisten en la tabla `student_embeddings` utilizando el tipo de dato nativo `VECTOR(768)`.
 
 ### 3.3 Indexación con HNSW en PostgreSQL
@@ -103,20 +99,25 @@ Una de las grandes fortalezas del servicio es su capacidad de discriminar la mej
 
 El endpoint `POST /rag/stream` implementa un generador asíncrono en Python (`stream_rag_copilot`) que produce chunks formateados según el protocolo SSE estándar:
 
-1. **Evento `sources`:** Envía de inmediato la lista de estudiantes recuperados para que el frontend dibuje sus badges clickeables antes de que el texto termine.
+1. **Evento `sources`:** Envía de inmediato un objeto con la lista de estudiantes recuperados y el modelo utilizado para que el frontend dibuje sus badges clickeables antes de que el texto termine.
    ```
    event: sources
-   data: [{"student_id": "19482103-2", "name": "Camila Santander", "risk": 0.78}]
+   data: {"sources": [{"student_id": "19482103-2", "first_name": "Camila", "last_name": "Santander", "predicted_risk_score": 0.78, "attendance": 42}], "model_used": "mistral-nemo:latest"}
    ```
 2. **Eventos `token` repetidos:** Envía cada fragmento léxico generado por el LLM en tiempo real.
    ```
    event: token
    data: {"token": "El "}
    ```
-3. **Evento `done`:** Notifica a la interfaz que la inferencia ha culminado exitosamente.
+3. **Evento `done`:** Notifica a la interfaz que la inferencia ha culminado.
    ```
    event: done
-   data: {"done": true, "model_used": "mistral-nemo:latest"}
+   data: {"done": true}
+   ```
+4. **Evento `error` (en caso de fallo):** Reporta errores de Ollama o ausencia de modelos disponibles.
+   ```
+   event: error
+   data: {"error": "Descripción del error"}
    ```
 
 ---
@@ -125,5 +126,5 @@ El endpoint `POST /rag/stream` implementa un generador asíncrono en Python (`st
 
 Para equipos con recursos moderados (ej. laptops de evaluación docente con 16 GB de RAM o tarjetas gráficas de 4–8 GB de VRAM), el sistema incluye mecanismos de control de recursos:
 
-- **Autodetección de Modelos:** Al iniciar, inspecciona los modelos disponibles en Ollama y filtra automáticamente aquellos que correspondan a embeddings para listar únicamente modelos generativos.
-- **Descarga de Memoria (`POST /rag/unload-model`):** Permite desasignar el modelo LLM activo de la GPU/RAM enviando una solicitud con `keep_alive = 0`, garantizando que la máquina anfitriona recupere memoria de inmediato al terminar la sesión de preguntas.
+- **Autodetección y Prioridad de Modelos:** Al consultar estado (`check_rag_status`), verifica si `nomic-embed-text` está instalado (intentando `auto-pull` si falta), filtra modelos de embedding y selecciona el LLM generativo según prioridad: `mistral-nemo-rag` → `mistral-nemo` → `llama3.1` → `llama3` / `mistral` → primer modelo disponible.
+- **Descarga de Memoria (`POST /rag/unload-model`):** Permite desasignar el modelo LLM activo de la GPU/RAM enviando una solicitud con `keep_alive = 0`, y también descarga automáticamente el modelo previo cuando el usuario cambia de modelo entre consultas.

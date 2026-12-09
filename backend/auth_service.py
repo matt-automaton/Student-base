@@ -27,7 +27,17 @@ from models import AuthChallenge, PasskeyCredential, User
 # Security and WebAuthn Configuration
 RP_ID = os.getenv("WEBAUTHN_RP_ID", "localhost").strip()
 RP_NAME = os.getenv("WEBAUTHN_RP_NAME", "StudentBase").strip()
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "studentbase_super_secure_passkey_jwt_secret_key_2026").strip()
+DEFAULT_DEV_SECRET = "studentbase_super_secure_passkey_jwt_secret_key_2026"
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "").strip()
+if not JWT_SECRET_KEY:
+    import warnings
+    warnings.warn(
+        "ALERTA DE SEGURIDAD: JWT_SECRET_KEY no está configurada en el entorno. "
+        "Usando clave de desarrollo predeterminada. Configura JWT_SECRET_KEY en tu .env para producción.",
+        RuntimeWarning,
+    )
+    JWT_SECRET_KEY = DEFAULT_DEV_SECRET
+
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRATION_DAYS = int(os.getenv("JWT_EXPIRATION_DAYS", "14"))
 
@@ -42,13 +52,15 @@ _default_origins = [
     "https://api.studentbase.shop",
     "https://victorious-sky-046a3250f.4.azurestaticapps.net",
     "https://kind-sand-00cd0380f.4.azurestaticapps.net",
+    "https://wonderful-river-0c5d6dd0f.5.azurestaticapps.net",
+    "https://nice-mushroom-030a4a60f.4.azurestaticapps.net",
 ]
 _env_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 EXPECTED_ORIGINS = list(dict.fromkeys(_default_origins + _env_origins))
 
 
 def resolve_rp_id_and_origins(client_origin: Optional[str] = None) -> tuple[str, list[str]]:
-    """Dynamically resolves RP ID and expected origins based on client origin."""
+    """Dynamically resolves RP ID and validates allowed expected origins against whitelist."""
     allowed_list = list(EXPECTED_ORIGINS)
     if not client_origin:
         return RP_ID, allowed_list
@@ -61,14 +73,17 @@ def resolve_rp_id_and_origins(client_origin: Optional[str] = None) -> tuple[str,
         effective_rp_id = "localhost"
     elif hostname.endswith(".azurestaticapps.net"):
         effective_rp_id = hostname
+        # Solo agregamos a la lista si es un subdominio válido de Azure Static Web Apps del proyecto
+        if clean_origin not in allowed_list and (
+            hostname.endswith("azurestaticapps.net") and ("sky" in hostname or "sand" in hostname)
+        ):
+            allowed_list.append(clean_origin)
     elif "studentbase.shop" in hostname:
         effective_rp_id = "studentbase.shop"
     else:
-        effective_rp_id = os.getenv("WEBAUTHN_RP_ID", hostname)
+        effective_rp_id = os.getenv("WEBAUTHN_RP_ID", RP_ID)
 
-    if clean_origin and clean_origin not in allowed_list:
-        allowed_list.append(clean_origin)
-
+    # Nota de seguridad: No se agregan orígenes desconocidos o arbitrarios a allowed_list
     return effective_rp_id, allowed_list
 
 security_bearer = HTTPBearer(auto_error=False)

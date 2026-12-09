@@ -11,31 +11,24 @@ Esta guía documenta la puesta en marcha de la **arquitectura híbrida** de Stud
 
 ## 🏗️ 1. Diagrama de la Arquitectura
 
-```
-┌────────────────────────────────────────────────────────┐
-│                   ☁️ AZURE (Cloud)                      │
-│   Azure Static Web Apps (Gratuito + CDN Global + SSL)  │
-│   Frontend React 19 / Vite                             │
-│   Despliegue automático con 🐙 GitHub Actions (CI/CD)  │
-└───────────────────────────┬────────────────────────────┘
-                            │
-                            │ HTTPS (VITE_API_URL)
-                            ▼
-┌────────────────────────────────────────────────────────┐
-│               🛡️ CLOUDFLARE TUNNELS                    │
-│   Expone tu API on-premise con HTTPS público seguro    │
-│   (Sin abrir puertos en el router, sin IP fija)        │
-└───────────────────────────┬────────────────────────────┘
-                            │
-                            │ localhost:8000
-                            ▼
-┌────────────────────────────────────────────────────────┐
-│                 🏢 ON-PREMISE (Local)                  │
-│   • Backend FastAPI (:8000)                            │
-│   • Random Forest ML (student_risk_model.pkl)          │
-│   • Ollama (RAG / LLM Mistral-Nemo + Embeddings)       │
-│   • PostgreSQL 15 + pgvector (Docker Compose :5432)    │
-└────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    subgraph AZURE["Cloud Layer (Azure)"]
+        GH["GitHub Actions CI/CD"] -->|"Build y Deploy"| SWA["Azure Static Web Apps\n(React 19 + Vite)"]
+    end
+
+    subgraph CF["Cloudflare Edge"]
+        TUN["Cloudflare Tunnels\nHTTPS público sin abrir puertos"]
+    end
+
+    subgraph ONPREM["On-Premise Host (Docker Compose)"]
+        CFD["cloudflared\n(Docker)"] -->|"Proxy inverso local :8000"| API["Backend FastAPI :8000\n(Random Forest ML)"]
+        API -->|"SQLAlchemy / psycopg2 :5433"| DB[("PostgreSQL 15 + pgvector\nBase de Datos Híbrida")]
+        API -->|"HTTP REST :11434"| OLLAMA["Servidor Ollama\n(Mistral-Nemo + nomic-embed)"]
+    end
+
+    SWA -->|"HTTPS / VITE_API_URL"| TUN
+    TUN -->|"Túnel saliente cifrado"| CFD
 ```
 
 ---
@@ -109,21 +102,20 @@ En tu repositorio de GitHub, ve a **Settings > Secrets and variables > Actions >
 
 1. `AZURE_STATIC_WEB_APPS_API_TOKEN`: El token obtenido en el paso anterior.
 2. `VITE_API_URL`: La URL HTTPS pública generada por Cloudflare (ej: `https://api.tudominio.com` o tu URL de `trycloudflare.com`).
+3. `VITE_API_KEY`: La clave de API compartida con el backend (`API_KEY` en `.env`) si el frontend la requiere en el build.
 
-Cada vez que hagas un `git push` a la rama `main`, el workflow [`.github/workflows/azure-static-web-apps.yml`](../.github/workflows/azure-static-web-apps.yml) compilará React con la variable `VITE_API_URL` y publicará automáticamente tu aplicación en Azure.
+Cada vez que hagas un `git push` a la rama `main`, el workflow [`.github/workflows/azure-static-web-apps.yml`](../.github/workflows/azure-static-web-apps.yml) compilará React con `VITE_API_URL` y `VITE_API_KEY` y publicará automáticamente tu aplicación en Azure.
 
 ---
 
 ## ✅ 5. Verificación de Funcionamiento
 
-1. **Backend Local:** Inicia la base de datos y el backend:
+1. **Stack Completo con Docker Compose (Producción / Demo):** Requiere configurar `.env` (`API_KEY`, `JWT_SECRET_KEY`, `TUNNEL_TOKEN`) y levantar `db`, `backend` y `tunnel`:
    ```bash
-   docker-compose up -d
-   cd backend
-   uvicorn main:app --reload --port 8000
+   docker compose up -d
    ```
-2. **Cloudflare Tunnel:** Inicia el túnel apuntando a `http://localhost:8000`.
-3. **Frontend en Azure:** Abre la URL de tu Azure Static Web App (ej: `https://gentle-wave-123.azurestaticapps.net`).
+   *(Para desarrollo local sin contenedor de backend/túnel, levanta solo la base de datos con `docker compose up -d db` y ejecuta en `backend/` `uvicorn main:app --reload --port 8000` junto con `cloudflared` manual).*
+2. **Frontend en Azure:** Abre la URL de tu Azure Static Web App (ej: `https://gentle-wave-123.azurestaticapps.net`).
 4. Abre la consola de desarrollo (F12) en el navegador y verifica:
    * La lista de estudiantes carga desde la API on-premise.
    * La predicción de riesgo (ML) y las consultas al Copilot IA (RAG) responden con éxito a través del túnel seguro con cabeceras CORS habilitadas.

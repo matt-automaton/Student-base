@@ -209,7 +209,7 @@ uvicorn main:app --reload --port 8000
 ## 7. Modelo de Machine Learning y Explicabilidad (XAI)
 
 ### Pipeline del Modelo (`train_ml.py`)
-- **Algoritmo:** `RandomForestClassifier(n_estimators=200, max_depth=10, class_weight='balanced')`.
+- **Algoritmo:** `RandomForestClassifier(n_estimators=300, max_depth=12, class_weight={0: 1.0, 1: 1.5}, min_samples_split=4, min_samples_leaf=2)`.
 - **Variables Predictoras (7 Features):**
   1. `socio_numeric`: Nivel socioeconómico convertido a escala numérica (A=5, B=4, C=3, D=2, E=1).
   2. `entry_score`: Puntaje de ingreso a la educación superior (PSU/PAES).
@@ -245,6 +245,8 @@ python -m unittest test_main.py
 
 ## 9. Enlaces de Interés
 
+- 🎓 [Memoria Formal de Título (Informe Académico Duoc UC)](../docs/memoria_titulo.md)
+- 🛡️ [Guía de Defensa ante la Comisión Evaluadora](../docs/guia_defensa_comision.md)
 - 📖 [Referencia Completa de Endpoints REST](docs/api_reference.md)
 - 🗄️ [Documentación del Esquema de Base de Datos y pgvector](docs/base_de_datos.md)
 - 🌲 [Documentación del Modelo de Machine Learning](docs/modelo_ml.md)

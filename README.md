@@ -11,6 +11,10 @@
 [![Ollama](https://img.shields.io/badge/Ollama-Local%20LLM%20%26%20RAG-black?logo=ollama&logoColor=white)](https://ollama.com)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://www.docker.com)
 
+> 🎓 **Documentos Oficiales de Titulación (Duoc UC):**  
+> - 📄 **[Memoria de Título Completa (Informe Técnico Formal)](docs/memoria_titulo.md)**: Documento de 9 capítulos con fundamentación teórica, requerimientos MoSCoW/ISO 25010, arquitectura C4, pruebas y análisis económico.
+> - 🛡️ **[Guía de Defensa ante la Comisión Evaluadora](docs/guia_defensa_comision.md)**: Estructura del pitch de 20 minutos, guión paso a paso de Live Demo y banco de preguntas difíciles con respuestas fundamentadas.
+
 ---
 
 ## 📑 Tabla de Contenidos
@@ -320,6 +324,8 @@ Para profundizar en cualquiera de las capas del sistema, consulta los documentos
 
 | Documento | Ubicación | Contenido Principal |
 |---|---|---|
+| 🎓 **Memoria de Título (Informe Académico)** | [`docs/memoria_titulo.md`](docs/memoria_titulo.md) | **Documento maestro formal (Capítulos 1 al 9)**: Problemática nacional, marco teórico, requerimientos MoSCoW/ISO 25010, arquitectura C4, pruebas y análisis de costos. |
+| 🛡️ **Guía de Defensa ante la Comisión** | [`docs/guia_defensa_comision.md`](docs/guia_defensa_comision.md) | **Estrategia para la defensa**: Pitch de 20 min, guión de Live Demo a prueba de fallos y banco de 8 preguntas complejas de la comisión con respuestas técnicas. |
 | **API REST Reference** | [`backend/docs/api_reference.md`](backend/docs/api_reference.md) | Especificación exhaustiva de endpoints, query params, schemas JSON y códigos de estado. |
 | **Base de Datos & pgvector** | [`backend/docs/base_de_datos.md`](backend/docs/base_de_datos.md) | Esquema relacional, DDL de tablas, índices HNSW y configuración Docker. |
 | **Modelo de Machine Learning** | [`backend/docs/modelo_ml.md`](backend/docs/modelo_ml.md) | Pipeline de entrenamiento, target scoring, balanceo de clases y métricas de evaluación. |

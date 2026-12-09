@@ -2,7 +2,6 @@
 import { matchesStudentQuery } from '../utils/text';
 
 const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
-const API_KEY = import.meta.env.VITE_API_KEY || "";
 
 export const getAuthToken = () => {
   return localStorage.getItem('passkey_auth_token') || '';
@@ -16,12 +15,9 @@ export const setAuthToken = (token) => {
   }
 };
 
-// Helper para adjuntar X-API-Key y JWT Bearer de forma segura en las peticiones
+// Helper para adjuntar JWT Bearer de forma segura en las peticiones autenticadas
 const getAuthHeaders = (extra = {}) => {
   const headers = { ...extra };
-  if (API_KEY) {
-    headers["X-API-Key"] = API_KEY;
-  }
   const token = getAuthToken();
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;

@@ -37,7 +37,24 @@ function App() {
   const toastsHook = useToasts();
   const { toasts, removeToast } = toastsHook;
 
-  // Students Management Hook
+  // Passkey Authentication Hook (determina si el usuario ya está autenticado)
+  const {
+    user,
+    isAuthenticated,
+    authLoading,
+    authenticating,
+    showAuthModal,
+    setShowAuthModal,
+    authMode,
+    setAuthMode,
+    isWebAuthnSupported,
+    loginWithPasskey,
+    registerWithPasskey,
+    logout,
+    revokePasskey,
+  } = usePasskeyAuth(toastsHook);
+
+  // Students Management Hook (solo consulta datos al backend si isAuthenticated es true)
   const {
     students,
     loading: studentsLoading,
@@ -57,9 +74,9 @@ function App() {
     handleSaveStudent,
     handleDelete,
     handleExcelUpload,
-  } = useStudents(toastsHook);
+  } = useStudents(toastsHook, isAuthenticated);
 
-  // Copilot RAG Hook
+  // Copilot RAG Hook (solo consulta estado de IA al backend si isAuthenticated es true)
   const {
     showCopilot,
     setShowCopilot,
@@ -75,24 +92,7 @@ function App() {
     handleModelChange,
     handleClearChat,
     handleSendMessage,
-  } = useRagChat(toastsHook);
-
-  // Passkey Authentication Hook
-  const {
-    user,
-    isAuthenticated,
-    authLoading,
-    authenticating,
-    showAuthModal,
-    setShowAuthModal,
-    authMode,
-    setAuthMode,
-    isWebAuthnSupported,
-    loginWithPasskey,
-    registerWithPasskey,
-    logout,
-    revokePasskey,
-  } = usePasskeyAuth(toastsHook);
+  } = useRagChat(toastsHook, isAuthenticated);
 
   const handleSelectStudent = useCallback(
     (id) => {

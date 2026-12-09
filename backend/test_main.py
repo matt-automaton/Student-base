@@ -6,10 +6,27 @@ from fastapi.testclient import TestClient
 # Ensure backend directory is in path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
+# Configuración de credenciales de prueba para el test client
+TEST_API_KEY = "test_internal_ci_key_2026"
+os.environ["API_KEY"] = TEST_API_KEY
+
 from main import app, calculate_onboarding_risk, calculate_risk_factors, predict_student_risk
 from models import Student
 
 client = TestClient(app)
+client.headers.update({"X-API-Key": TEST_API_KEY})
+
+def test_unauthenticated_access_is_blocked():
+    """Verify that requests without Passkey JWT or API Key are rejected with 401 Unauthorized."""
+    unauth_client = TestClient(app)
+    # /students should require authentication
+    response = unauth_client.get("/students")
+    assert response.status_code == 401
+    assert "Acceso no autorizado" in response.json().get("detail", "")
+
+    # /admin/dashboard-stats should require authentication
+    dash_response = unauth_client.get("/admin/dashboard-stats")
+    assert dash_response.status_code == 401
 
 def test_app_initialization():
     """Verify that the FastAPI app initializes successfully and has the correct title and version."""
@@ -317,4 +334,71 @@ def test_accent_insensitive_search():
             db.commit()
         except Exception:
             db.rollback()
+        db.close()
+
+
+def test_rag_name_followup_risk_ranking_not_truncated():
+    """Verify that follow-up questions about a shared name return all matches (not truncated to 4) and sort by risk."""
+    from database import SessionLocal
+    from models import Student
+    from rag_service import _try_structured_intent_routing
+
+    db = SessionLocal()
+    test_students_data = [
+        ("test-matias-r1", "Matías", "Donoso", 0.15),
+        ("test-matias-r2", "Matías", "Rivera", 0.01),
+        ("test-matias-r3", "Matías", "Parra", 0.02),
+        ("test-matias-r4", "Matías", "Salazar", 0.02),
+        ("test-matias-r5", "Matías", "Figueroa", 0.92),
+        ("test-matias-r6", "Matías", "Mellado", 0.86),
+        ("test-matias-r7", "Matías", "Zamorano", 0.04),
+        ("test-matias-r8", "Matías", "Pinilla", 0.97),
+    ]
+    test_ids = [item[0] for item in test_students_data]
+    try:
+        for sid, fname, lname, risk in test_students_data:
+            existing = db.query(Student).filter(Student.student_id == sid).first()
+            if not existing:
+                db.add(Student(
+                    student_id=sid,
+                    first_name=fname,
+                    last_name=lname,
+                    email=f"{sid}@duocuc.cl",
+                    socioeconomic_level="C",
+                    entry_score=550,
+                    math_score=60,
+                    prog_score=60,
+                    db_score=60,
+                    eng_score=60,
+                    attendance=75,
+                    predicted_risk_score=risk
+                ))
+        db.commit()
+
+        history = [
+            {"role": "user", "content": "cuantos matias tenemos?"},
+            {"role": "assistant", "content": "Tenemos un total de 8 estudiantes con el nombre o apellido 'Matias' en la base de datos."}
+        ]
+        matches, is_aggregate, agg_context = _try_structured_intent_routing(
+            db, "a cual matias ves mas complicado?", query_limit=4, history=history
+        )
+        assert is_aggregate is True
+        returned_ids = {s.student_id for _, s in matches}
+        for sid in test_ids:
+            assert sid in returned_ids
+        assert str(len(matches)) in agg_context
+        # Highest-risk Matias must appear first
+        assert matches[0][1].predicted_risk_score >= matches[-1][1].predicted_risk_score
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        for sid in test_ids:
+            try:
+                item = db.query(Student).filter(Student.student_id == sid).first()
+                if item:
+                    db.delete(item)
+                db.commit()
+            except Exception:
+                db.rollback()
         db.close()
