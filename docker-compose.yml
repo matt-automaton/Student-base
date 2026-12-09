@@ -26,7 +26,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg2://postgres:postgres@db:5432/student_base_db
       OLLAMA_URL: http://host.docker.internal:11434
-      ALLOWED_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,https://studentbase.shop,https://www.studentbase.shop,https://api.studentbase.shop,https://victorious-sky-046a3250f.4.azurestaticapps.net,https://kind-sand-00cd0380f.4.azurestaticapps.net"
+      ALLOWED_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,https://studentbase.shop,https://www.studentbase.shop,https://api.studentbase.shop,https://victorious-sky-046a3250f.4.azurestaticapps.net,https://kind-sand-00cd0380f.4.azurestaticapps.net,https://nice-mushroom-030a4a60f.4.azurestaticapps.net"
       API_KEY: "${API_KEY}"
       JWT_SECRET_KEY: "${JWT_SECRET_KEY}"
       ENABLE_DOCS: "${ENABLE_DOCS:-false}"

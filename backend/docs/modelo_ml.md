@@ -37,29 +37,30 @@ El modelo recibe exactamente 7 variables numéricas en el siguiente orden:
 
 ## 3. Construcción del Target (Etiquetado)
 
-El target binario `is_at_risk` (0 = Estable, 1 = En Riesgo) se calcula con un sistema de puntaje ponderado:
+El target binario `is_at_risk` (`0` = Estable, `1` = En Riesgo) se calcula en `define_real_dropout_target()` (`train_ml.py`) considerando primero el estado administrativo y luego un sistema de puntos de riesgo (`risk_points`):
 
 ```
-score = 0 (riesgo base)
+1. Regla por estado administrativo (current_status):
+   - Si status ∈ {'dropout', 'desertor', 'baja'}      → is_at_risk = 1
+   - Si status ∈ {'graduated', 'egresado', 'graduado'} → is_at_risk = 0
 
-Factor Asistencia (peso 35%):
-  attendance < 65%  → score += 35
-  attendance < 75%  → score += 15
+2. En otro caso, se acumulan puntos de riesgo (risk_points = 0):
+   - Asistencia:
+       attendance < 60%  → risk_points += 3
+       elif attendance < 75% → risk_points += 1
+   - Asignaturas reprobadas (math, prog, db, eng < 40):
+       risk_points += 2 por cada asignatura reprobada
+   - Promedio de las 4 asignaturas (avg_grade < 45):
+       risk_points += 2
+   - Puntaje de ingreso:
+       entry_score < 500 → risk_points += 1
+   - Nivel socioeconómico:
+       socioeconomic_level ∈ {'D', 'E'} → risk_points += 1
 
-Factor Académico (peso 35%, promedio de mat+prog+db):
-  avg_grade < 40%   → score += 35
-  avg_grade < 50%   → score += 15
-
-Factor Ingreso (peso 20%):
-  entry_score < 450 → score += 20
-
-Factor Social (peso 10%):
-  socio_level ∈ {D, E} → score += 10
-
-UMBRAL: is_at_risk = 1 si score >= 40, else 0
+UMBRAL: is_at_risk = 1 si risk_points >= 3, else 0
 ```
 
-Este diseño garantiza que la deserción esté relacionada con múltiples factores combinados, no con uno solo.
+Este diseño garantiza que la deserción esté relacionada con múltiples factores académicos y demográficos combinados, no con uno solo.
 
 ---
 
@@ -88,7 +89,21 @@ train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
 
 ## 5. Proceso de Entrenamiento
 
-![Pipeline de Machine Learning](../img/ml_pipeline_diagram.png)
+```mermaid
+flowchart TD
+    A["Step 1: Data Extraction\nExtraer tabla students desde PostgreSQL\n(fallback: students_batch_01.csv)"] --> B["Step 2: Feature Engineering\nsocio_numeric, entry_score,\nmath_score, prog_score, db_score,\neng_score, attendance"]
+    B --> C["Step 3: Risk Labeling\ndropout -> 1 | graduated -> 0\nasistencia < 60% -> +3 | < 75% -> +1\ncada ramo < 40 -> +2 | avg 4 ramos < 45 -> +2\nentry_score < 500 -> +1 | tramo D/E -> +1\nUmbral: risk_points >= 3 -> is_at_risk = 1"]
+    C --> D["Step 4: Training\nRandomForestClassifier\nn_estimators=300, max_depth=12\nclass_weight={0: 1.0, 1: 1.5}\nstratified split 80/20"]
+    D --> E["Step 5: Evaluation\nclassification_report\nconfusion_matrix, ROC-AUC"]
+    E --> F["Step 6: Export\nstudent_risk_model.pkl"]
+
+    subgraph INF["Real-time Inference via API (main.py)"]
+        G["API Startup\nCarga student_risk_model.pkl"] --> H["Input: 7 Student Features"]
+        H --> I["Output: Risk Probability 0.0 - 1.0\n(fallback escritura: calculate_onboarding_risk)"]
+    end
+
+    F -.->|loaded at startup| G
+```
 
 ```
 1. Conectar a PostgreSQL y extraer tabla students
@@ -133,7 +148,7 @@ risk_score = round(float(probability), 2)
 
 ## 7. Fallback Heurístico
 
-Si el modelo `.pkl` no está disponible (error de carga), el sistema usa `calculate_onboarding_risk()`:
+Si el modelo `.pkl` no está disponible (`model is None`), los endpoints de escritura y recálculo (`POST /students`, `PUT /students/{student_id}`, `POST /admin/recalculate-risks` y `POST /upload-students`) usan `calculate_onboarding_risk()`. En consultas de lectura (`GET /students/{student_id}`), `predict_student_risk()` retorna `0.0` si `model is None`:
 
 ```python
 risk_score = 0.10  # 10% base
@@ -151,11 +166,14 @@ return min(risk_score, 1.0)
 
 ## 8. Interpretación del Score de Riesgo
 
-| Rango | Etiqueta | Color en UI | Acción Recomendada |
-|---|---|---|---|
-| 0.0 – 0.30 | NORMAL | 🟢 Verde | Sin intervención especial |
-| 0.31 – 0.60 | RIESGO MEDIO | 🟡 Amarillo | Monitoreo y seguimiento |
-| 0.61 – 1.0 | RIESGO CRÍTICO | 🔴 Rojo | Consejería académica urgente |
+En `/admin/dashboard-stats` (`main.py`), el backend agrupa el `predicted_risk_score` en **4 niveles**:
+
+| Rango | Categoría en API | Acción Recomendada |
+|---|---|---|
+| `< 0.15` | `low` (Bajo) | Sin intervención especial |
+| `0.15 – 0.39` | `medium` (Medio) | Seguimiento preventivo |
+| `0.40 – 0.69` | `high` (Alto) | Monitoreo y tutoría focalizada |
+| `>= 0.70` | `critical` (Crítico) | Consejería académica urgente |
 
 ---
 

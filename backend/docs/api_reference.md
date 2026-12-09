@@ -3,8 +3,15 @@
 > **API REST del Sistema de Retención Estudiantil**  
 > **Proyecto de Título · Ingeniería en Informática · DUOC UC**  
 > **Base URL:** `http://127.0.0.1:8000`  
-> **Documentación Interactiva (Swagger UI):** `http://127.0.0.1:8000/docs`  
+> **Documentación Interactiva (Swagger UI):** `http://127.0.0.1:8000/docs` *(habilitada cuando `ENABLE_DOCS=true`; en `docker-compose.yml` viene desactivada por defecto con `false`)*  
 > **Documentación ReDoc:** `http://127.0.0.1:8000/redoc`
+
+> **Autenticación y Seguridad (`require_auth` / `verify_api_key`):**  
+> Todos los endpoints de negocio, analítica y RAG exigen autenticación mediante:
+> - **Sesión Passkey (JWT):** cabecera `Authorization: Bearer <JWT_TOKEN>`, **o**
+> - **API Key de sistema:** cabecera `X-API-Key: <API_KEY>` (o query param `?api_key=<API_KEY>`).  
+> Si no se proveen credenciales válidas, la API responde `401 Unauthorized`.  
+> Los endpoints `/rag/query` y `/rag/stream` aplican además *rate limiting* de **20 peticiones/minuto por IP** (`429 Too Many Requests` con cabecera `Retry-After: 60`).
 
 ---
 
@@ -70,14 +77,16 @@ Retorna la lista de estudiantes registrados con sus calificaciones, asistencia, 
 
 ### GET `/students/{student_id}`
 
-Obtiene el perfil detallado de un estudiante específico recalculando su riesgo en tiempo real con el modelo de Machine Learning.
+Obtiene el perfil detallado de un estudiante específico calculando su riesgo en tiempo real mediante `predict_student_risk()` (si el modelo `.pkl` no está cargado, retorna `0.0`; no persiste el valor en base de datos).
 
+**Headers Requeridos:** `Authorization: Bearer <token>` o `X-API-Key: <key>`  
 **Parámetros de Ruta:**
 - `student_id` (string, obligatorio): RUN o ID único del estudiante (ej: `19482103-2`).
 
 **Respuesta Exitosa (200 OK):** Mismo formato que el objeto individual de `GET /students`.
 
 **Errores Posibles:**
+- `401 Unauthorized`: Credenciales ausentes o inválidas.
 - `404 Not Found`:
   ```json
   { "detail": "Estudiante no encontrado en el sistema" }
@@ -108,11 +117,23 @@ Matricula un nuevo estudiante en el sistema.
 }
 ```
 
-**Respuesta Exitosa (200 OK):**
+**Respuesta Exitosa (200 OK):** Retorna el mensaje de confirmación junto con el objeto de entrada recibido (`StudentCreate`):
 ```json
 {
   "message": "Estudiante matriculado exitosamente",
-  "student": { ... }
+  "student": {
+    "student_id": "20123456-7",
+    "first_name": "Ignacio",
+    "last_name": "Valenzuela",
+    "email": "i.valenzuela@duocuc.cl",
+    "socioeconomic_level": "C",
+    "entry_score": 620,
+    "math_score": 75,
+    "prog_score": 80,
+    "db_score": 70,
+    "eng_score": 65,
+    "attendance": 88
+  }
 }
 ```
 
@@ -230,14 +251,15 @@ Recorre todos los alumnos registrados y actualiza su predicción de riesgo media
 
 ### POST `/upload-students`
 
-Permite la carga masiva de alumnos desde una planilla Excel (`.xlsx`).
-- Valida que existan las columnas obligatorias: `student_id`, `first_name`, `last_name`, `email`, `socioeconomic_level`, `entry_score`.
+Permite la carga masiva de alumnos desde una planilla Excel (`.xlsx` o `.xls`, tamaño máximo **15 MB**).
+- Valida extensión, tamaño y que existan las columnas obligatorias: `student_id`, `first_name`, `last_name`, `email`, `socioeconomic_level`, `entry_score`.
 - Omite duplicados existentes en la base de datos.
-- Predice el riesgo de cada alumno nuevo.
+- Predice el riesgo de cada alumno nuevo (con `.pkl` o heurística `calculate_onboarding_risk()`).
 - Dispara en segundo plano la sincronización vectorial (`BackgroundTasks`).
 
+**Headers Requeridos:** `Authorization: Bearer <token>` o `X-API-Key: <key>`  
 **Content-Type:** `multipart/form-data`  
-**Body:** `file`: Archivo binario Excel (.xlsx)
+**Body:** `file`: Archivo binario Excel (`.xlsx` o `.xls`)
 
 **Respuesta Exitosa (200 OK):**
 ```json
@@ -248,23 +270,42 @@ Permite la carga masiva de alumnos desde una planilla Excel (`.xlsx`).
 }
 ```
 
+**Errores Posibles:**
+- `400 Bad Request`: Extensión no admitida o columnas obligatorias faltantes.
+- `401 Unauthorized`: Credenciales ausentes o inválidas.
+- `413 Payload Too Large`: El archivo excede el límite de 15 MB.
+
 ---
 
 ## 4. Copilot IA y RAG (Retrieval-Augmented Generation)
 
 ### GET `/rag/status`
 
-Verifica el estado del servicio local Ollama y las métricas de vectorización en base de datos.
+Verifica el estado del servicio local Ollama, la disponibilidad de modelos y el conteo de embeddings en base de datos.
 
-**Respuesta Exitosa (200 OK):**
+**Headers Requeridos:** `Authorization: Bearer <token>` o `X-API-Key: <key>`
+
+**Respuesta Exitosa (200 OK — Ollama Online):**
 ```json
 {
-  "status": "Online",
-  "service": "Ollama Local RAG Service",
+  "status": "Ollama Online",
   "embedding_model": "nomic-embed-text",
-  "available_llm_models": ["mistral-nemo:latest", "llama3.1:latest"],
-  "selected_model": "mistral-nemo:latest",
+  "embedding_model_installed": true,
+  "llm_model": "mistral-nemo:latest",
+  "all_models": ["nomic-embed-text:latest", "mistral-nemo:latest", "llama3.1:latest"],
   "cached_embeddings_count": 1002
+}
+```
+
+**Respuesta cuando Ollama no responde (200 OK):**
+```json
+{
+  "status": "Ollama Offline",
+  "message": "No se pudo conectar a Ollama en http://localhost:11434. Asegúrate de que esté iniciado.",
+  "embedding_model": "nomic-embed-text",
+  "embedding_model_installed": false,
+  "llm_model": null,
+  "cached_embeddings_count": 0
 }
 ```
 
@@ -294,8 +335,9 @@ Sincroniza y genera los vectores de embedding (768 dimensiones) para los estudia
 
 ### POST `/rag/query`
 
-Consulta síncrona tradicional al Copilot IA sobre la base estudiantil.
+Consulta síncrona tradicional al Copilot IA sobre la base estudiantil (sujeta a *rate limit* de 20 req/min por IP).
 
+**Headers Requeridos:** `Authorization: Bearer <token>` o `X-API-Key: <key>`  
 **Cuerpo de la Petición (`application/json`):**
 ```json
 {
@@ -316,27 +358,36 @@ Consulta síncrona tradicional al Copilot IA sobre la base estudiantil.
   "sources": [
     {
       "student_id": "19482103-2",
-      "name": "Camila Santander",
-      "risk": 0.78
+      "first_name": "Camila",
+      "last_name": "Santander",
+      "predicted_risk_score": 0.78,
+      "attendance": 42
     }
   ],
+  "show_sources": true,
   "model_used": "mistral-nemo:latest"
 }
 ```
+
+**Errores Posibles:**
+- `400 Bad Request`: Si `question` está vacío.
+- `401 Unauthorized`: Credenciales ausentes o inválidas.
+- `429 Too Many Requests`: Límite de 20 consultas por minuto excedido.
 
 ---
 
 ### POST `/rag/stream`
 
-**Streaming en tiempo real** de la respuesta del Copilot IA mediante **Server-Sent Events (SSE)**. Permite que la interfaz reciba las palabras conforme el modelo local las va procesando.
+**Streaming en tiempo real** de la respuesta del Copilot IA mediante **Server-Sent Events (SSE)** (sujeto a *rate limit* de 20 req/min por IP).
 
+**Headers Requeridos:** `Authorization: Bearer <token>` o `X-API-Key: <key>`  
 **Cuerpo de la Petición (`application/json`):** Idéntico a `POST /rag/query`.  
 **Content-Type de Respuesta:** `text/event-stream`
 
 **Flujo de Eventos SSE:**
 ```
 event: sources
-data: [{"student_id": "19482103-2", "name": "Camila Santander", "risk": 0.78}]
+data: {"sources": [{"student_id": "19482103-2", "first_name": "Camila", "last_name": "Santander", "predicted_risk_score": 0.78, "attendance": 42}], "model_used": "mistral-nemo:latest"}
 
 event: token
 data: {"token": "Los "}
@@ -344,12 +395,11 @@ data: {"token": "Los "}
 event: token
 data: {"token": "estudiantes "}
 
-event: token
-data: {"token": "con "}
-
 event: done
-data: {"done": true, "model_used": "mistral-nemo:latest"}
+data: {"done": true}
 ```
+
+*(En caso de fallo en Ollama o ausencia de modelos, emite `event: error` con `{"error": "..."}` antes de `done`.)*
 
 ---
 
@@ -427,7 +477,7 @@ Valida la credencial pública firmada por el enclave de seguridad del dispositiv
 
 Genera el desafío criptográfico (*Challenge*) para iniciar sesión con una Passkey previamente vinculada.
 
-**Cuerpo de la Petición (`application/json`):**
+**Cuerpo de la Petición (`application/json`):** `email` es opcional (soporta *discoverable credentials* / resident keys):
 ```json
 {
   "email": "coordinador@duocuc.cl"
@@ -489,7 +539,11 @@ Revoca una credencial Passkey específica registrada por el usuario.
 **Respuesta Exitosa (200 OK):**
 ```json
 {
-  "message": "Passkey eliminado correctamente.",
-  "success": true
+  "status": "ok",
+  "message": "Passkey revocado exitosamente."
 }
 ```
+
+**Errores Posibles:**
+- `401 Unauthorized`: Token JWT ausente o inválido.
+- `404 Not Found`: Credencial Passkey no encontrada o no pertenece al usuario.

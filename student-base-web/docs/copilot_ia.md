@@ -23,7 +23,7 @@ Utiliza una arquitectura **RAG (Retrieval-Augmented Generation)**:
 2. Se desplegará el panel lateral tipo **Drawer** en el costado derecho de la pantalla.
 3. Observa el indicador de estado en la parte superior:
    - 🟢 **Ollama Online:** El servidor local de IA está activo y listo para responder.
-   - 🔴 **Ollama Offline:** Indica que el servicio de Ollama no está ejecutándose en `http://localhost:11434`.
+   - 🔴 **Ollama Offline:** Indica que el servicio de Ollama no está ejecutándose en la URL configurada (`OLLAMA_URL`, `host.docker.internal:11434` o `http://localhost:11434`).
 
 ---
 
@@ -31,7 +31,7 @@ Utiliza una arquitectura **RAG (Retrieval-Augmented Generation)**:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│ 🤖 Copilot IA              [ 🧹 Limpiar ]   [ ✕ Cerrar ]    │
+│ 🤖 Copilot IA          [ 📥 ]   [ 🧹 Limpiar ]   [ ✕ ]      │
 ├─────────────────────────────────────────────────────────────┤
 │ 🟢 Ollama Online   [ mistral-nemo:latest ▼ ]   [ 🔄 Sync ]   │
 │ 🧠 1,002 embeddings cacheados en base de datos              │
@@ -50,9 +50,9 @@ Utiliza una arquitectura **RAG (Retrieval-Augmented Generation)**:
 │     1. González, Ana (Riesgo: 92%)                          │
 │     2. Riquelme, Carlos (Riesgo: 88%)                       │
 │                                                             │
-│     Fuentes consultadas:                                    │
-│     [👤 19842103-2 - Ana González]                          │
-│     [👤 18392011-5 - Carlos Riquelme]                       │
+│     Estudiantes consultados (Contexto):                     │
+│     [👤 González, Ana (92% riesgo)]                         │
+│     [👤 Riquelme, Carlos (88% riesgo)]                      │
 │                                                             │
 ├─────────────────────────────────────────────────────────────┤
 │ [ Escribe una pregunta sobre los estudiantes...      ] [ ➤ ]│
@@ -71,10 +71,10 @@ Genera o actualiza los vectores de incrustación (*embeddings*) de 768 dimension
 A diferencia de las llamadas HTTP tradicionales donde se debe esperar la respuesta completa durante varios segundos, el Copilot de StudentBase utiliza **Server-Sent Events (SSE)** para ir mostrando la respuesta a medida que el LLM genera cada palabra.
 
 ### 3.4 Historial Multiturno y Contextual
-El asistente recuerda las preguntas previas dentro de la misma sesión, permitiendo conversaciones fluidas y repreguntas (ej: *"¿Y cuál es su asistencia?"*, *"¿Qué nivel socioeconómico tienen ellos?"*).
+El asistente recuerda las preguntas previas dentro de la misma sesión (persistidas en `localStorage` bajo `studentbase_copilot_chat` y enviando los últimos 6 mensajes al backend), permitiendo conversaciones fluidas y repreguntas (ej: *"¿Y cuál es su asistencia?"*, *"¿Qué nivel socioeconómico tienen ellos?"*). Además, permite exportar la conversación completa a Markdown (`.md`) desde el botón `📥`.
 
 ### 3.5 Citas y Navegación Directa (Sources)
-Debajo de cada respuesta generada, el sistema lista las fuentes consultadas. Al hacer clic en el badge de cualquier estudiante (ej: `👤 19842103-2 - Ana González`), la aplicación web **selecciona y abre automáticamente la ficha técnica de ese alumno** en la vista principal.
+Debajo de cada respuesta generada, el sistema lista las fuentes consultadas. Al hacer clic en el badge de cualquier estudiante (ej: `👤 González, Ana (92% riesgo)`), la aplicación web **selecciona y abre automáticamente la ficha técnica de ese alumno** en la vista principal.
 
 ---
 
@@ -133,13 +133,13 @@ sequenceDiagram
     rect rgb(245, 255, 245)
         note over API,LLM: Fase de Generación (Generation & Streaming)
         API->>LLM: Envía Prompt con Contexto + Historial
-        API-->>UI: Evento SSE 'sources' (IDs de estudiantes recuperados)
+        API-->>UI: Evento SSE 'sources' { sources, model_used }
         loop Por cada token generado
             LLM-->>API: Chunk de texto
-            API-->>UI: Evento SSE 'token' { token: "..." }
+            API-->>UI: Evento SSE 'token' { token }
             UI->>UI: Renderiza palabra en pantalla
         end
-        API-->>UI: Evento SSE 'done'
+        API-->>UI: Evento SSE 'done' { done: true }
     end
 ```
 

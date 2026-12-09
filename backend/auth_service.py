@@ -52,6 +52,8 @@ _default_origins = [
     "https://api.studentbase.shop",
     "https://victorious-sky-046a3250f.4.azurestaticapps.net",
     "https://kind-sand-00cd0380f.4.azurestaticapps.net",
+    "https://wonderful-river-0c5d6dd0f.5.azurestaticapps.net",
+    "https://nice-mushroom-030a4a60f.4.azurestaticapps.net",
 ]
 _env_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 EXPECTED_ORIGINS = list(dict.fromkeys(_default_origins + _env_origins))
