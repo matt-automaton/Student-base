@@ -1,27 +1,30 @@
 flowchart TD
-    subgraph FLOW1["Flujo 1 — Sincronización e Indexación<br/>(POST /rag/sync)"]
+    subgraph FLOW1["Flujo 1: Sincronización e Indexación (POST /rag/sync)"]
         direction TB
-        DB1[("PostgreSQL<br/>students table")]
-        SUM["Generar resumen textual enriquecido<br/>perfil + notas + historial + logs"]
-        EMB["Ollama: nomic-embed-text<br/>vector de 768 dimensiones"]
-        VEC[("student_embeddings<br/>pgvector + índice HNSW")]
+        DB1[("PostgreSQL\nstudents + history + logs")]
+        SUM["Generar resumen textual\ncreate_student_summary()"]
+        EMB["Ollama: nomic-embed-text\nVector de 768 dimensiones"]
+        VEC[("student_embeddings\npgvector + índice HNSW")]
         DB1 --> SUM --> EMB --> VEC
     end
 
-    subgraph FLOW2["Flujo 2 — Consulta e Inferencia con Streaming<br/>(POST /rag/stream)"]
+    subgraph FLOW2["Flujo 2: Inferencia Híbrida y Streaming SSE (POST /rag/stream)"]
         direction TB
         Q["Pregunta del docente en lenguaje natural"]
-        INT{"Detección de intención<br/>(SQL vs. Semántica)"}
-        SEM["Búsqueda semántica<br/>Embed pregunta + similitud coseno pgvector"]
-        SQL["Consulta SQL directa agregada<br/>COUNT / AVG / ORDER BY risk"]
-        TOPK["Recuperar top-K perfiles relevantes"]
-        PROMPT["Construir prompt delimitado con contexto"]
-        LLM["Ollama LLM local<br/>(mistral-nemo / llama3.1)"]
-        ANS["Respuesta token a token (SSE)<br/>+ fuentes de alumnos citadas"]
+        INT{"Detección de intención\n(SQL vs. Nominal vs. Semántica)"}
+        SQL["Consulta SQL directa\nCOUNT / AVG / ORDER BY"]
+        NOM["Búsqueda nominal\nunaccent + historial multiturno"]
+        SEM["Búsqueda semántica\nCosine distance en pgvector"]
+        TOPK["Recuperar perfiles y contexto"]
+        PROMPT["Construir System Prompt + Historial"]
+        LLM["Ollama LLM local\n(mistral-nemo / llama3.1)"]
+        ANS["Streaming SSE\nevent: sources -> token -> done"]
         Q --> INT
+        INT -->|agregada / ranking| SQL
+        INT -->|nombre específico| NOM
         INT -->|cualitativa| SEM
-        INT -->|estructurada / ranking| SQL
-        SEM --> TOPK
         SQL --> TOPK
+        NOM --> TOPK
+        SEM --> TOPK
         TOPK --> PROMPT --> LLM --> ANS
     end

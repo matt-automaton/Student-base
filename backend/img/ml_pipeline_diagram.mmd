@@ -1,15 +1,13 @@
 flowchart TD
-    A["Step 1: Data Extraction<br/>Extraer registros desde PostgreSQL"] -->
-    B["Step 2: Feature Engineering<br/>socio_numeric · entry_score<br/>math_score · prog_score · db_score<br/>eng_score · attendance"]
-    B --> C["Step 3: Risk Labeling<br/>asistencia &lt; 65% → +35 pts<br/>asistencia &lt; 75% → +15 pts<br/>notas &lt; 40% → +35 pts<br/>notas &lt; 50% → +15 pts<br/>entry_score &lt; 450 → +20 pts<br/>nivel D o E → +10 pts<br/>Umbral ≥ 40 pts → is_at_risk=1"]
-    C --> D["Step 4: Training<br/>Random Forest Classifier<br/>n_estimators=200 · max_depth=10<br/>class_weight=balanced"]
-    D --> E["Step 5: Evaluation<br/>Classification Report<br/>Precision / Recall / F1"]
-    E --> F["Step 6: Export<br/>student_risk_model.pkl"]
+    A["Step 1: Data Extraction\nExtraer tabla students desde PostgreSQL\n(fallback: students_batch_01.csv)"] --> B["Step 2: Feature Engineering\nsocio_numeric, entry_score,\nmath_score, prog_score, db_score,\neng_score, attendance"]
+    B --> C["Step 3: Risk Labeling\ndropout -> 1 | graduated -> 0\nasistencia < 60% -> +3 | < 75% -> +1\ncada ramo < 40 -> +2 | avg 4 ramos < 45 -> +2\nentry_score < 500 -> +1 | tramo D/E -> +1\nUmbral: risk_points >= 3 -> is_at_risk = 1"]
+    C --> D["Step 4: Training\nRandomForestClassifier\nn_estimators=300, max_depth=12\nclass_weight={0: 1.0, 1: 1.5}\nstratified split 80/20"]
+    D --> E["Step 5: Evaluation\nclassification_report\nconfusion_matrix, ROC-AUC"]
+    E --> F["Step 6: Export\nstudent_risk_model.pkl"]
 
-    subgraph INF["Real-time Inference via API"]
-        G["API Startup<br/>Carga student_risk_model.pkl"] -->
-        H["Input: 7 Student Features"] -->
-        I["Output: Risk Probability 0.0-1.0"]
+    subgraph INF["Real-time Inference via API (main.py)"]
+        G["API Startup\nCarga student_risk_model.pkl"] --> H["Input: 7 Student Features"]
+        H --> I["Output: Risk Probability 0.0 - 1.0\n(fallback escritura: calculate_onboarding_risk)"]
     end
 
     F -.->|loaded at startup| G

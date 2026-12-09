@@ -21,7 +21,7 @@ erDiagram
         VARCHAR subject_name
         VARCHAR semester_period
         FLOAT final_grade
-        FLOAT attendance_percentage
+        INTEGER attendance_percentage
         VARCHAR status
         INTEGER credits
         INTEGER semester_number
@@ -40,7 +40,35 @@ erDiagram
         TEXT summary_text
         VECTOR embedding
     }
+    users {
+        VARCHAR id PK
+        VARCHAR email UK
+        VARCHAR display_name
+        TIMESTAMP created_at
+        BOOLEAN is_active
+    }
+    passkey_credentials {
+        INTEGER id PK
+        VARCHAR user_id FK
+        VARCHAR credential_id UK
+        TEXT public_key
+        INTEGER sign_count
+        VARCHAR device_name
+        VARCHAR transports
+        VARCHAR aaguid
+        TIMESTAMP created_at
+        TIMESTAMP last_used_at
+    }
+    auth_challenges {
+        INTEGER id PK
+        VARCHAR challenge UK
+        VARCHAR email
+        VARCHAR user_id
+        VARCHAR challenge_type
+        TIMESTAMP expires_at
+    }
 
     students ||--o{ academic_history : "has"
     students ||--o{ daily_activity_logs : "has"
     students ||--|| student_embeddings : "has"
+    users ||--o{ passkey_credentials : "owns"

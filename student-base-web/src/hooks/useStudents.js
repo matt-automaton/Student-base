@@ -7,7 +7,7 @@ import {
   uploadStudentsExcel,
 } from '../services/api';
 
-export function useStudents(toast) {
+export function useStudents(toast, enabled = true) {
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
@@ -34,8 +34,9 @@ export function useStudents(toast) {
     return () => clearTimeout(timer);
   }, [searchTerm]);
 
-  // Single fetch query per search change
+  // Single fetch query per search change (only when authenticated / enabled)
   const fetchStudents = useCallback(async (searchQuery = debouncedSearch) => {
+    if (!enabled) return;
     setLoading(true);
     try {
       const data = await getStudents(searchQuery);
@@ -53,12 +54,18 @@ export function useStudents(toast) {
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch]);
+  }, [debouncedSearch, enabled]);
 
-  // Effect triggers only when debouncedSearch value changes
+  // Effect triggers only when debouncedSearch or enabled changes
   useEffect(() => {
+    if (!enabled) {
+      setStudents([]);
+      setSelectedId(null);
+      setLoading(false);
+      return;
+    }
     fetchStudents(debouncedSearch);
-  }, [debouncedSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [debouncedSearch, enabled, fetchStudents]);
 
   const visibleStudents = useMemo(() => {
     return (students || []).slice(0, visibleCount);

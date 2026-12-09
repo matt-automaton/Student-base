@@ -3,29 +3,37 @@
 ## Esquema Relacional de StudentBase
 
 **Motor:** PostgreSQL 15  
-**Extensión:** pgvector  
+**Extensiones:** `pgvector` y `unaccent`  
 **Contenerización:** Docker (imagen `pgvector/pgvector:pg15`)  
-**Puerto mapeado:** 5433 (host) → 5432 (contenedor)
+**Puerto mapeado:** `127.0.0.1:5433` (host) → `5432` (contenedor)
 
 ---
 
 ## Configuración Docker
 
 ```yaml
-# docker-compose.yml
+# docker-compose.yml (servicio db)
 services:
   db:
     image: pgvector/pgvector:pg15
-    container_name: studentbase
+    container_name: studentbase-db
+    restart: always
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: student_base_db
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d student_base_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 ```
+
+> **Nota:** `docker-compose.yml` orquesta además los servicios `backend` (FastAPI en `127.0.0.1:8000`) y `tunnel` (`cloudflare/cloudflared`).
 
 **Persistencia:** Los datos se almacenan en el volumen `postgres_data` y sobreviven reinicios del contenedor.
 
@@ -86,11 +94,13 @@ CREATE TABLE daily_activity_logs (
     student_id            VARCHAR(20) REFERENCES students(student_id) ON DELETE CASCADE,
     log_date              DATE,
     lms_logins            INTEGER,         -- Accesos al sistema LMS (Moodle, etc.)
-    library_entrances     INTEGER,         -- Entradas físicas a biblioteca
+    library_entrances     INTEGER,         -- Creada por cargar_datos.py (no declarada en models.py)
     campus_wifi_minutes   INTEGER,         -- Minutos conectado al WiFi institucional
     late_submissions      INTEGER          -- Entregas de tareas atrasadas ese día
 );
 ```
+
+> **Nota de esquema ORM vs carga inicial:** `cargar_datos.py` crea las tablas con `NUMERIC(...)` y agrega `library_entrances` en `daily_activity_logs`. Cuando `main.py` inicializa tablas nuevas con SQLAlchemy (`models.py`), usa `Float`/`Integer` y no incluye `library_entrances`.
 
 **Relación:** 1 estudiante → muchos registros diarios (serie temporal)
 
@@ -107,13 +117,138 @@ CREATE TABLE student_embeddings (
 ```
 
 **Relación:** 1 a 1 con `students`  
-**Índice vectorial:** pgvector usa distancia coseno para búsquedas de similitud.
+**Índice vectorial:** pgvector usa distancia coseno para búsquedas de similitud con índice HNSW.
+
+---
+
+### 5. `users` — Cuentas de Acceso Institucional
+
+```sql
+CREATE TABLE users (
+    id           VARCHAR(36) PRIMARY KEY,     -- UUID v4
+    email        VARCHAR(255) UNIQUE NOT NULL,
+    display_name VARCHAR(150) NOT NULL,
+    created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    is_active    BOOLEAN DEFAULT TRUE
+);
+```
+
+---
+
+### 6. `passkey_credentials` — Llaves Criptográficas WebAuthn
+
+```sql
+CREATE TABLE passkey_credentials (
+    id            SERIAL PRIMARY KEY,
+    user_id       VARCHAR(36) REFERENCES users(id) ON DELETE CASCADE,
+    credential_id VARCHAR(512) UNIQUE NOT NULL, -- Identificador único emitido por el hardware
+    public_key    TEXT NOT NULL,                -- Clave pública COSE / PEM
+    sign_count    INTEGER DEFAULT 0 NOT NULL,   -- Contador anti-repetición (replay prevention)
+    device_name   VARCHAR(100),                 -- Ej: "Windows Hello / PC Oficina"
+    transports    VARCHAR(100),                 -- internal, usb, nfc, ble
+    aaguid        VARCHAR(64),
+    created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_used_at  TIMESTAMP
+);
+```
+
+**Relación:** 1 usuario → N credenciales biométricas / llaves FIDO2.
+
+---
+
+### 7. `auth_challenges` — Desafíos Criptográficos Efímeros
+
+```sql
+CREATE TABLE auth_challenges (
+    id             SERIAL PRIMARY KEY,
+    challenge      VARCHAR(255) UNIQUE NOT NULL,   -- Cadena aleatoria en base64url
+    email          VARCHAR(255),
+    user_id        VARCHAR(36),                    -- Referencia lógica (sin FK) a users.id
+    challenge_type VARCHAR(50) NOT NULL,           -- 'registration' | 'authentication'
+    expires_at     TIMESTAMP NOT NULL
+);
+```
 
 ---
 
 ## Diagrama de Relaciones
 
-![Diagrama Entidad-Relación de la Base de Datos](../img/er_diagram.png)
+```mermaid
+erDiagram
+    students {
+        VARCHAR student_id PK
+        VARCHAR first_name
+        VARCHAR last_name
+        VARCHAR email
+        DATE enrollment_date
+        CHAR socioeconomic_level
+        INTEGER entry_score
+        VARCHAR current_status
+        NUMERIC predicted_risk_score
+        NUMERIC math_score
+        NUMERIC prog_score
+        NUMERIC db_score
+        NUMERIC eng_score
+        NUMERIC attendance
+    }
+    academic_history {
+        INTEGER id PK
+        VARCHAR student_id FK
+        VARCHAR subject_name
+        VARCHAR semester_period
+        FLOAT final_grade
+        INTEGER attendance_percentage
+        VARCHAR status
+        INTEGER credits
+        INTEGER semester_number
+    }
+    daily_activity_logs {
+        INTEGER id PK
+        VARCHAR student_id FK
+        DATE log_date
+        INTEGER lms_logins
+        INTEGER library_entrances
+        INTEGER campus_wifi_minutes
+        INTEGER late_submissions
+    }
+    student_embeddings {
+        VARCHAR student_id PK
+        TEXT summary_text
+        VECTOR embedding
+    }
+    users {
+        VARCHAR id PK
+        VARCHAR email UK
+        VARCHAR display_name
+        TIMESTAMP created_at
+        BOOLEAN is_active
+    }
+    passkey_credentials {
+        INTEGER id PK
+        VARCHAR user_id FK
+        VARCHAR credential_id UK
+        TEXT public_key
+        INTEGER sign_count
+        VARCHAR device_name
+        VARCHAR transports
+        VARCHAR aaguid
+        TIMESTAMP created_at
+        TIMESTAMP last_used_at
+    }
+    auth_challenges {
+        INTEGER id PK
+        VARCHAR challenge UK
+        VARCHAR email
+        VARCHAR user_id
+        VARCHAR challenge_type
+        TIMESTAMP expires_at
+    }
+
+    students ||--o{ academic_history : "has"
+    students ||--o{ daily_activity_logs : "has"
+    students ||--|| student_embeddings : "has"
+    users ||--o{ passkey_credentials : "owns"
+```
 
 ```
 students
@@ -126,9 +261,16 @@ students
     │
     └── 1:1 ──► student_embeddings
                   (summary_text, embedding vector(768))
+
+users
+    │
+    └── 1:N ──► passkey_credentials
+                  (credential_id, public_key, sign_count, device_name, ...)
+
+auth_challenges (tabla efímera independiente; almacena email / user_id sin FK)
 ```
 
-**CASCADE DELETE:** Eliminar un estudiante elimina automáticamente todos sus registros asociados en las 3 tablas dependientes.
+**CASCADE DELETE:** Eliminar un estudiante elimina en cascada sus registros en `academic_history`, `daily_activity_logs` y `student_embeddings`. Eliminar un usuario elimina en cascada sus credenciales en `passkey_credentials`.
 
 ---
 
@@ -137,8 +279,8 @@ students
 El script `cargar_datos.py` ejecuta el protocolo de carga en este orden:
 
 ```
-1. Crear extensión pgvector
-2. DROP + CREATE de todas las tablas (esquema limpio)
+1. Crear extensiones vector (pgvector) y unaccent
+2. DROP + CREATE de las tablas de negocio (daily_activity_logs, academic_history, student_embeddings, students)
 3. Importar students_batch_01.csv
    → ~1000 estudiantes
    → Campos: student_id, first_name, last_name, email, enrollment_date,

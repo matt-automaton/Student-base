@@ -50,7 +50,7 @@ def get_ollama_url() -> str:
     _CACHED_OLLAMA_URL = "http://localhost:11434"
     return _CACHED_OLLAMA_URL
 
-DEFAULT_EMBEDDING_MODEL = "nomic-embed-text"
+DEFAULT_EMBEDDING_MODEL = "nomic-embed-text-v2-moe"
 
 async def get_ollama_models() -> list:
     """Retrieves list of downloaded models in local Ollama asynchronously."""
@@ -129,9 +129,7 @@ async def check_rag_status():
     # Priority: 1. mistral-nemo (Q4/standard), 2. mistral-nemo (Q8), 3. llama3.1, 4. llama3, 5. mistral, 6. anything else available
     selected_llm = None
     for name in models:
-        if "nomic" in name or "embed" in name:
-            continue
-        if "mistral-nemo" in name and "q8" not in name:
+        if "mistral-nemo-rag" in name:
             selected_llm = name
             break
 
@@ -283,10 +281,16 @@ def create_student_summary(db: Session, student: Student) -> str:
         low_subjects.append("Inglés")
         
     # Recommendation flavor
-    if student.predicted_risk_score > 0.50:
+    has_critical_factor = (
+        (student.predicted_risk_score is not None and student.predicted_risk_score >= 0.40) or
+        (student.attendance is not None and student.attendance < 60) or
+        bool(failed_subjects)
+    )
+    if has_critical_factor:
         subjects_str = ", ".join(low_subjects) if low_subjects else "las asignaturas descendidas"
+        risk_pct = int(student.predicted_risk_score * 100) if student.predicted_risk_score is not None else 0
         summary += (
-            f"\nObservación del Sistema: El estudiante presenta un RIESGO CRÍTICO de deserción del {int(student.predicted_risk_score * 100)}%. "
+            f"\nObservación del Sistema: El estudiante presenta un factor de RIESGO PRIORITARIO / CRÍTICO de deserción del {risk_pct}%. "
             f"Se aconseja encarecidamente agendar tutorías académicas prioritarias en {subjects_str}, "
             f"y realizar seguimiento psicológico/social dado su perfil de asistencia del {student.attendance}%."
         )
@@ -481,9 +485,36 @@ def _find_students_by_name_or_history(db: Session, question: str, history: list 
         except Exception:
             pass
 
+    stop_words = {
+        "como", "van", "los", "las", "del", "por", "para", "con", "sin", "sobre", "entre",
+        "registros", "diarios", "registro", "diario", "asistencia", "notas", "nota", "promedio",
+        "rendimiento", "riesgo", "alumno", "alumnos", "estudiante", "estudiantes", "soldado",
+        "soldados", "hablame", "cuentame", "dime", "info", "informacion", "perfil", "estado",
+        "cuanto", "cuantos", "cuantas", "tiene", "estan", "esta", "sera", "seria", "todos",
+        "saber", "quiero", "puedes", "decir", "cual", "cuales", "quien", "quienes", "mas", "menos",
+        "sus", "su", "el", "ella", "ellos", "ellas", "este", "esta", "estos", "estas",
+        "ese", "esa", "esos", "esas", "aquel", "aquella", "aquellos", "aquellas", "mismo",
+        "misma", "mismos", "mismas", "dicho", "dicha", "dichos", "dichas", "que", "hace",
+        "hacen", "cada", "uno", "una", "unos", "unas", "otro", "otra", "otros", "otras",
+        "tenemos", "son", "existe", "existen", "ves", "veo", "complicado", "complicada",
+        "complicados", "complicadas", "grave", "graves", "mal", "bien", "preocupante",
+        "vulnerable", "vulnerables"
+    }
+    name_candidates = [w for w in words if w not in stop_words and len(w) >= 4]
+
+    # Check if the current question explicitly names a student/group before falling back to history
+    has_explicit_name_in_question = False
+    for cand in name_candidates:
+        try:
+            if db.query(Student).filter(name_filter(cand)).first() is not None:
+                has_explicit_name_in_question = True
+                break
+        except Exception:
+            pass
+
     # 3. Follow-up query / conversational coreference with history (e.g. "y sus registros diarios?", "cómo le va?")
     is_followup = any(p in q_norm for p in ["sus", "su", "el", "ella", "este", "esta", "le va", "del mismo", "dicho"]) or len(words) <= 4
-    if is_followup and history:
+    if is_followup and history and not has_explicit_name_in_question:
         for msg in reversed(history):
             content = msg.get("content", "")
             if not content:
@@ -507,7 +538,8 @@ def _find_students_by_name_or_history(db: Session, question: str, history: list 
                 except Exception:
                     pass
 
-    # 4. Check for single word name matches (excluding pronouns, question words, domain words, only if not count or name-filter query)
+    # 4. Check for single word name matches (only for unique single-student matches;
+    # multi-student groups like 8 "Matias" are handled by Section B with full count & sorting)
     is_count_query = any(kw in q_norm for kw in [
         "cuanto", "cuantos", "cuanta", "cuantas", "cantidad", "numero", "total", "how many", "count", "number"
     ])
@@ -516,26 +548,13 @@ def _find_students_by_name_or_history(db: Session, question: str, history: list 
     ])
 
     if not is_count_query and not has_name_filter_kw:
-        stop_words = {
-            "como", "van", "los", "las", "del", "por", "para", "con", "sin", "sobre", "entre",
-            "registros", "diarios", "registro", "diario", "asistencia", "notas", "nota", "promedio",
-            "rendimiento", "riesgo", "alumno", "alumnos", "estudiante", "estudiantes", "soldado",
-            "soldados", "hablame", "cuentame", "dime", "info", "informacion", "perfil", "estado",
-            "cuanto", "cuantos", "cuantas", "tiene", "estan", "esta", "sera", "seria", "todos",
-            "saber", "quiero", "puedes", "decir", "cual", "cuales", "quien", "quienes", "mas", "menos",
-            "sus", "su", "el", "ella", "ellos", "ellas", "este", "esta", "estos", "estas",
-            "ese", "esa", "esos", "esas", "aquel", "aquella", "aquellos", "aquellas", "mismo",
-            "misma", "mismos", "mismas", "dicho", "dicha", "dichos", "dichas", "que", "hace",
-            "hacen", "cada", "uno", "una", "unos", "unas", "otro", "otra", "otros", "otras",
-            "tenemos", "son", "existe", "existen"
-        }
-
-        name_candidates = [w for w in words if w not in stop_words and len(w) >= 4]
         for cand in name_candidates:
             try:
                 matched = db.query(Student).filter(name_filter(cand)).all()
-                if matched:
-                    return matched[:limit]
+                if len(matched) == 1:
+                    return matched
+                if len(matched) > 1:
+                    return None
             except Exception:
                 pass
 
@@ -567,17 +586,23 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
         if specific_students:
             matches = []
             for s in specific_students:
+                summary = create_student_summary(db, s)
                 emb = db.query(StudentEmbedding).filter(StudentEmbedding.student_id == s.student_id).first()
                 if not emb:
-                    summary = create_student_summary(db, s)
                     emb = StudentEmbedding(student_id=s.student_id, summary_text=summary)
+                else:
+                    emb.summary_text = summary
                 matches.append((emb, s))
             return matches, False, ""
 
     high_risk_keywords = [
         "mas riesgo", "mayor riesgo", "highest risk", "most risk", 
         "alto riesgo", "riesgo critico", "peores alumnos", 
-        "mayor probabilidad", "mas propensos"
+        "mayor probabilidad", "mas propensos",
+        "mas complicado", "mas complicados", "mas complicada", "mas complicadas",
+        "mas grave", "mas graves", "mas critico", "mas criticos",
+        "mas preocupante", "en peligro", "mas vulnerable", "mas vulnerables",
+        "peor", "peores"
     ]
     low_risk_keywords = [
         "menos riesgo", "menor riesgo", "lowest risk", "least risk", "bajo riesgo", 
@@ -632,7 +657,9 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
         "rendimiento", "desercion", "ramo", "ramos", "materia", "materias", "asignatura", "asignaturas",
         "curso", "cursos", "apoyo", "tutoria", "tutorias", "ayuda", "urgente",
         "primer", "primero", "primera", "segundo", "segunda", "ultimo", "ultima", "ultimos", "ultimas",
-        "dime", "hablame", "cuentame", "mostrar", "muestrame", "saber", "lista"
+        "dime", "hablame", "cuentame", "mostrar", "muestrame", "saber", "lista",
+        "ves", "veo", "complicado", "complicada", "complicados", "complicadas",
+        "grave", "graves", "mal", "bien", "preocupante", "vulnerable", "vulnerables"
     }
 
     clean_words = [re.sub(r'[^\w]', '', w) for w in q_clean.split()]
@@ -662,8 +689,8 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
                 except Exception:
                     pass
 
-    # A. Count by risk range / condition
-    if any(r in q_clean for r in ["riesgo", "desercion", "risk", "desertion", "dropout"]) and any(p in q_clean for p in ["cuantos", "cuantas", "cantidad", "numero", "porcentaje", "how many", "count", "number", "percentage"]):
+    # A. Count by risk range / condition (skip if query filters by a specific student name/surname)
+    if not (_has_name_kw or _matching_word_exists) and any(r in q_clean for r in ["riesgo", "desercion", "risk", "desertion", "dropout"]) and any(p in q_clean for p in ["cuantos", "cuantas", "cantidad", "numero", "porcentaje", "how many", "count", "number", "percentage"]):
         range_match = re.search(r'(?:entre|rango|de|del|between|range|from)\s+(?:un\s+|el\s+)?(\d+)\s*(?:%|porciento|por\s+ciento|percent)?\s+(?:y|a|al|to|-)\s+(?:un\s+|el\s+)?(\d+)\s*(?:%|porciento|por\s+ciento|percent)?', q_clean)
         less_match = re.search(r'(?:menos\s+(?:de|del)|bajo\s*(?:el)?|menor\s+(?:a|al)|por\s+debajo\s+(?:de|del)|less\s+than|under|below)\s+(\d+)\s*(?:%|porciento|por\s+ciento|percent)?', q_clean)
         more_match = re.search(r'(?:mas\s+(?:de|del)|sobre\s*(?:el)?|mayor\s+(?:a|al)|por\s+encima\s+(?:de|del)|more\s+than|over|above)\s+(\d+)\s*(?:%|porciento|por\s+ciento|percent)?', q_clean)
@@ -673,19 +700,16 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
             high_val = float(range_match.group(2)) / 100.0
             cnt = db.execute(text("SELECT COUNT(*) FROM students WHERE predicted_risk_score >= :l AND predicted_risk_score <= :h"), {"l": low_val, "h": high_val}).scalar()
             agg_context = f"Información del Sistema: El número de estudiantes con un riesgo de deserción entre {int(low_val*100)}% y {int(high_val*100)}% es de {cnt}."
-            samples = db.query(Student).filter(Student.predicted_risk_score >= low_val, Student.predicted_risk_score <= high_val).limit(3).all()
             is_aggregate_query = True
         elif less_match:
             val = float(less_match.group(1)) / 100.0
             cnt = db.execute(text("SELECT COUNT(*) FROM students WHERE predicted_risk_score < :v"), {"v": val}).scalar()
             agg_context = f"Información del Sistema: El número de estudiantes con un riesgo de deserción menor a {int(val*100)}% es de {cnt}."
-            samples = db.query(Student).filter(Student.predicted_risk_score < val).limit(3).all()
             is_aggregate_query = True
         elif more_match:
             val = float(more_match.group(1)) / 100.0
             cnt = db.execute(text("SELECT COUNT(*) FROM students WHERE predicted_risk_score > :v"), {"v": val}).scalar()
             agg_context = f"Información del Sistema: El número de estudiantes con un riesgo de deserción mayor a {int(val*100)}% es de {cnt}."
-            samples = db.query(Student).filter(Student.predicted_risk_score > val).limit(3).all()
             is_aggregate_query = True
         else:
             crit_match = any(w in q_clean for w in ["critico", "alto", "elevado", "desercion", "at risk", "critical", "high risk", "dropout"])
@@ -694,13 +718,11 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
                 val = 0.50
                 cnt = db.execute(text("SELECT COUNT(*) FROM students WHERE predicted_risk_score >= :v"), {"v": val}).scalar()
                 agg_context = f"Información del Sistema: El número de estudiantes con riesgo de deserción crítico o alto (mayor o igual a 50%) es de {cnt}."
-                samples = db.query(Student).filter(Student.predicted_risk_score >= val).limit(3).all()
                 is_aggregate_query = True
             elif low_match:
                 val = 0.50
                 cnt = db.execute(text("SELECT COUNT(*) FROM students WHERE predicted_risk_score < :v"), {"v": val}).scalar()
                 agg_context = f"Información del Sistema: El número de estudiantes estables o con riesgo bajo (menor al 50%) es de {cnt}."
-                samples = db.query(Student).filter(Student.predicted_risk_score < val).limit(3).all()
                 is_aggregate_query = True
 
     # B. Search / Count by name or last name
@@ -721,6 +743,26 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
         
         if name:
             matching_students = db.query(Student).filter(safe_name_filter(name)).all()
+            is_high_risk = any(kw in q_clean for kw in high_risk_keywords)
+            is_low_risk = any(kw in q_clean for kw in low_risk_keywords)
+            is_low_attendance = any(kw in q_clean for kw in low_attendance_keywords)
+            is_high_attendance = any(kw in q_clean for kw in high_attendance_keywords)
+            is_worst_grades = any(kw in q_clean for kw in worst_grades_keywords)
+            is_best_grades = any(kw in q_clean for kw in best_grades_keywords)
+
+            if is_high_risk:
+                matching_students.sort(key=lambda s: s.predicted_risk_score if s.predicted_risk_score is not None else 0.0, reverse=True)
+            elif is_low_risk:
+                matching_students.sort(key=lambda s: s.predicted_risk_score if s.predicted_risk_score is not None else 0.0)
+            elif is_low_attendance:
+                matching_students.sort(key=lambda s: s.attendance if s.attendance is not None else 0.0)
+            elif is_high_attendance:
+                matching_students.sort(key=lambda s: s.attendance if s.attendance is not None else 0.0, reverse=True)
+            elif is_worst_grades:
+                matching_students.sort(key=lambda s: (s.math_score or 0) + (s.prog_score or 0) + (s.db_score or 0) + (s.eng_score or 0))
+            elif is_best_grades:
+                matching_students.sort(key=lambda s: (s.math_score or 0) + (s.prog_score or 0) + (s.db_score or 0) + (s.eng_score or 0), reverse=True)
+
             student_names_str = ", ".join([f"{s.first_name} {s.last_name}" for s in matching_students])
             is_count_query = any(kw in q_clean for kw in ["cuantos", "cuantas", "cantidad", "numero", "total", "how many", "count", "number"])
             if is_count_query:
@@ -728,28 +770,7 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
                 samples = matching_students[:20]
                 is_aggregate_query = True
             else:
-                is_high_risk = any(kw in q_clean for kw in high_risk_keywords)
-                is_low_risk = any(kw in q_clean for kw in low_risk_keywords)
-                is_low_attendance = any(kw in q_clean for kw in low_attendance_keywords)
-                is_high_attendance = any(kw in q_clean for kw in high_attendance_keywords)
-                is_worst_grades = any(kw in q_clean for kw in worst_grades_keywords)
-                is_best_grades = any(kw in q_clean for kw in best_grades_keywords)
-
-                if is_high_risk:
-                    matching_students.sort(key=lambda s: s.predicted_risk_score if s.predicted_risk_score is not None else 0.0, reverse=True)
-                elif is_low_risk:
-                    matching_students.sort(key=lambda s: s.predicted_risk_score if s.predicted_risk_score is not None else 0.0)
-                elif is_low_attendance:
-                    matching_students.sort(key=lambda s: s.attendance if s.attendance is not None else 0.0)
-                elif is_high_attendance:
-                    matching_students.sort(key=lambda s: s.attendance if s.attendance is not None else 0.0, reverse=True)
-                elif is_worst_grades:
-                    matching_students.sort(key=lambda s: (s.math_score or 0) + (s.prog_score or 0) + (s.db_score or 0) + (s.eng_score or 0))
-                elif is_best_grades:
-                    matching_students.sort(key=lambda s: (s.math_score or 0) + (s.prog_score or 0) + (s.db_score or 0) + (s.eng_score or 0), reverse=True)
-
-                is_list_query = any(kw in q_clean for kw in ["quienes", "cuales", "lista", "todos", "alumnos", "estudiantes", "dime", "mostrar", "muestrame"])
-                effective_limit = max(query_limit, len(matching_students)) if (is_list_query and len(matching_students) <= 20) else query_limit
+                effective_limit = max(query_limit, len(matching_students)) if len(matching_students) <= 20 else max(query_limit, 20)
 
                 agg_context = f"Información del Sistema: Se encontraron {len(matching_students)} estudiantes con el nombre o apellido '{name}' en la base de datos: {student_names_str}."
                 samples = matching_students[:effective_limit]
@@ -770,14 +791,12 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
             f" - Promedio de riesgo de deserción institucional: {round(avg_risk * 100, 1)}%.\n"
             f" - Porcentaje de asistencia promedio general: {round(avg_att, 1)}%.\n"
         )
-        samples = db.query(Student).limit(3).all()
         is_aggregate_query = True
 
     # D. Average attendance query
     elif any(a in q_clean for a in ["asistencia", "attendance"]) and any(p in q_clean for p in ["promedio", "media", "average", "general"]):
         avg_att = db.execute(text("SELECT AVG(attendance) FROM students")).scalar()
         agg_context = f"Información del Sistema: El porcentaje de asistencia promedio general en toda la institución es de {round(float(avg_att or 0), 2)}%."
-        samples = db.query(Student).order_by(Student.attendance.asc()).limit(3).all()
         is_aggregate_query = True
 
     # E. Average grades query
@@ -792,7 +811,6 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
                 f" - Base de Datos (BBDD): {round(float(d_avg or 0), 1)}%\n"
                 f" - Inglés: {round(float(e_avg or 0), 1)}%\n"
             )
-            samples = db.query(Student).limit(3).all()
             is_aggregate_query = True
 
     # F. Most common / distribution of risk
@@ -826,7 +844,6 @@ def _try_structured_intent_routing(db: Session, question: str, query_limit: int,
             f" - Estudiantes con riesgo CRÍTICO (>= 50%): {crit_cnt} (el {round((crit_cnt / total_cnt) * 100, 1) if total_cnt else 0}%)\n"
             f" - Estudiantes estables o de bajo riesgo (< 50%): {stable_cnt} (el {round((stable_cnt / total_cnt) * 100, 1) if total_cnt else 0}%)\n"
         )
-        samples = db.query(Student).order_by(Student.predicted_risk_score.desc()).limit(3).all()
         is_aggregate_query = True
 
     # G. Filter intent queries without aggregate
@@ -925,7 +942,7 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
     # Extract number if present in query, default to limit
     extracted_nums = [int(n) for n in re.findall(r'\b\d+\b', question)]
     query_limit = extracted_nums[0] if extracted_nums else limit
-    query_limit = max(1, min(query_limit, 20))
+    query_limit = max(1, min(query_limit, 50))
 
     # Try structured intent routing first (including student entity extraction and conversational history)
     matches, is_aggregate_query, agg_context = _try_structured_intent_routing(db, question, query_limit, history=history)
@@ -965,7 +982,8 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
     sources = []
     
     for emb, student in matches:
-        context_chunks.append(emb.summary_text)
+        summary = create_student_summary(db, student)
+        context_chunks.append(summary)
         sources.append({
             "student_id": student.student_id,
             "first_name": student.first_name,
@@ -1010,7 +1028,7 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
                     "messages": messages_for_llm,
                     "stream": False,
                     "options": {
-                        "num_ctx": 8192
+                        "num_ctx": 16384
                     }
                 },
                 timeout=60.0
@@ -1022,7 +1040,7 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
                 return {
                     "answer": answer,
                     "sources": sources,
-                    "show_sources": True,
+                    "show_sources": bool(sources),
                     "model_used": target_model
                 }
             
@@ -1047,7 +1065,7 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
                         "prompt": full_prompt,
                         "stream": False,
                         "options": {
-                            "num_ctx": 8192
+                            "num_ctx": 16384
                         }
                     },
                     timeout=60.0
@@ -1058,7 +1076,7 @@ async def query_rag_copilot(db: Session, question: str, limit: int = 4, history:
                     return {
                         "answer": answer,
                         "sources": sources,
-                        "show_sources": True,
+                        "show_sources": bool(sources),
                         "model_used": target_model
                     }
         except Exception as inner_e:
@@ -1099,7 +1117,7 @@ async def stream_rag_copilot(
     # Extract query limit
     extracted_nums = [int(n) for n in re.findall(r'\b\d+\b', question)]
     query_limit = extracted_nums[0] if extracted_nums else limit
-    query_limit = max(1, min(query_limit, 20))
+    query_limit = max(1, min(query_limit, 50))
 
     # Structured intent routing or vector search (including student entity extraction and conversational history)
     matches, is_aggregate_query, agg_context = _try_structured_intent_routing(db, question, query_limit, history=history)
@@ -1124,7 +1142,8 @@ async def stream_rag_copilot(
 
     if matches:
         for emb, student in matches:
-            context_chunks.append(emb.summary_text)
+            summary = create_student_summary(db, student)
+            context_chunks.append(summary)
             sources.append({
                 "student_id": student.student_id,
                 "first_name": student.first_name,
@@ -1182,7 +1201,7 @@ async def stream_rag_copilot(
                     "model": target_model,
                     "messages": messages_for_llm,
                     "stream": True,
-                    "options": {"num_ctx": 8192}
+                    "options": {"num_ctx": 16384}
                 }
             ) as response:
                 if response.status_code == 200:

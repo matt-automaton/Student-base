@@ -48,6 +48,10 @@ student-base-web/
 │   ├── App.css                   # Layout general, sidebar y variables de interfaz
 │   ├── index.css                 # Reset CSS y definición de paleta de colores / tokens
 │   ├── components/               # Componentes de interfaz de usuario
+│   │   ├── LoginScreen.jsx       # Pantalla de bienvenida y autenticación biométrica Passkey
+│   │   ├── LoginScreen.css       # Estilos visuales de la pantalla de acceso
+│   │   ├── AuthModal.jsx         # Modal de gestión y registro de llaves WebAuthn
+│   │   ├── AuthModal.css         # Estilos del modal de seguridad y passkeys
 │   │   ├── Dashboard.jsx         # Panel de analítica global con KPIs y métricas
 │   │   ├── Dashboard.css         # Estilos visuales del Dashboard
 │   │   ├── StudentDetail.jsx     # Ficha detallada del estudiante con factores XAI
@@ -60,6 +64,7 @@ student-base-web/
 │   │   ├── Toast.jsx             # Notificaciones emergentes temporales
 │   │   └── Toast.css             # Estilos de las alertas Toast
 │   ├── hooks/                    # Custom Hooks (Lógica de estado desacoplada)
+│   │   ├── usePasskeyAuth.js     # Autenticación biométrica WebAuthn y JWT
 │   │   ├── useStudents.js        # Gestión de lista, filtrado, paginación y CRUD
 │   │   ├── useRagChat.js         # Comunicación RAG, streaming SSE y selector de modelos
 │   │   └── useToasts.js          # Cola y temporización de notificaciones visuales
@@ -151,6 +156,8 @@ Permite a las autoridades de la institución monitorear la salud académica glob
 
 ## 7. Enlaces a Documentación Detallada
 
+- 🎓 [Memoria Formal de Título (Informe Académico Duoc UC)](../docs/memoria_titulo.md)
+- 🛡️ [Guía de Defensa ante la Comisión Evaluadora](../docs/guia_defensa_comision.md)
 - 📖 [Documentación Técnica de Componentes y Hooks](docs/componentes.md)
 - 🤖 [Guía de Usuario y Funcionamiento del Copilot IA](docs/copilot_ia.md)
 - 🌐 [Guía de Despliegue Híbrido (Azure + Cloudflare + On-Premise)](../docs/despliegue_hibrido.md)
